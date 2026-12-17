@@ -25,10 +25,13 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: lumen-linux-x64
+            checksum: SHA256SUMS-linux.txt
           - os: macos-latest
             artifact: lumen-macos
+            checksum: SHA256SUMS-macos.txt
           - os: windows-latest
             artifact: lumen-windows-x64
+            checksum: SHA256SUMS-windows.txt
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -99,15 +102,31 @@ jobs:
         env:
           ARTIFACT: ${{ matrix.artifact }}
 
+      # 各平台写**唯一文件名**的校验和：三个 package job 若都写 SHA256SUMS.txt，
+      # publish 用 merge-multiple 下载时会互相覆盖，最后只剩一个平台（v0.1.0-beta 的实际问题）。
+      # 只对本平台自己的产物取校验和，避免把目录里的其他文件也算进去。
       - name: Generate checksum
         shell: bash
         run: |
           set -euo pipefail
           cd dist
-          for file in *.tar.gz *.zip; do
+          : > "${CHECKSUM}"
+          for file in "${ARTIFACT}"-*.tar.gz "${ARTIFACT}"-*.zip; do
             [ -e "$file" ] || continue
-            sha256sum "$file" >> SHA256SUMS.txt 2>/dev/null || shasum -a 256 "$file" >> SHA256SUMS.txt
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$file" >> "${CHECKSUM}"
+            else
+              shasum -a 256 "$file" >> "${CHECKSUM}"
+            fi
           done
+          if [ ! -s "${CHECKSUM}" ]; then
+            echo "没有找到可校验的产物，${CHECKSUM} 为空" >&2
+            exit 1
+          fi
+          cat "${CHECKSUM}"
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
+          CHECKSUM: ${{ matrix.checksum }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -124,10 +143,33 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # 按固定顺序（linux → macos → windows）合并成一份 SHA256SUMS.txt。
+      # 缺任何一份、或合并结果为空都直接失败，避免又发出只有一行的校验和。
+      - name: Merge checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > SHA256SUMS.txt
+          for part in SHA256SUMS-linux.txt SHA256SUMS-macos.txt SHA256SUMS-windows.txt; do
+            if [ ! -s "dist/${part}" ]; then
+              echo "缺少平台校验和 ${part}（package job 可能失败或未上传）" >&2
+              exit 1
+            fi
+            cat "dist/${part}" >> SHA256SUMS.txt
+          done
+          if [ ! -s SHA256SUMS.txt ]; then
+            echo "合并后的 SHA256SUMS.txt 为空" >&2
+            exit 1
+          fi
+          rm -f dist/SHA256SUMS-*.txt
+          echo "--- SHA256SUMS.txt ---"
+          cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: dist/*
+          files: |
+            dist/*
+            SHA256SUMS.txt
           body: |
             Lumen ${{ github.ref_name }}
 
