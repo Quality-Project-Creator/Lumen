@@ -74,17 +74,40 @@ mod tests {
     /// 把 mtime 设到 `age` 之前（用于构造「陈旧残留」）。
     fn backdate(path: &Path, age: Duration) {
         let when = SystemTime::now() - age;
-        // 目录用只读句柄即可 `futimens`；文件需要写句柄。
-        let file = if path.is_dir() {
-            std::fs::File::open(path).expect("打开目录")
-        } else {
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .expect("打开文件")
-        };
+        let file = open_for_backdate(path).expect("打开路径以设置时间");
         file.set_times(std::fs::FileTimes::new().set_modified(when))
             .expect("设置时间");
+    }
+
+    /// 打开用于改时间的句柄。
+    ///
+    /// 文件需要写句柄；目录在 Unix 上只读句柄即可 `futimens`，但 **Windows 不允许**
+    /// 用普通 `File::open` 打开目录（会返回 `PermissionDenied`），必须带
+    /// `FILE_FLAG_BACKUP_SEMANTICS` 并申请 `FILE_WRITE_ATTRIBUTES` 权限，
+    /// 否则 `SetFileTime` 也没有权限。
+    fn open_for_backdate(path: &Path) -> std::io::Result<std::fs::File> {
+        let mut options = std::fs::File::options();
+        if !path.is_dir() {
+            options.write(true);
+            return options.open(path);
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            options.open(path)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = &mut options;
+            options.read(true);
+            options.open(path)
+        }
     }
 
     #[test]

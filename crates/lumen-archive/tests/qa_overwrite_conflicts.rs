@@ -91,6 +91,39 @@ fn replace_policy_updates_existing_files() {
 }
 
 #[test]
+fn replace_policy_handles_existing_directory_with_same_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let zip_path = sample_zip(temp.path());
+
+    // 目标里已有同名目录，且目录内既有过期文件也有压缩包外的无关文件。
+    let out_dir = temp.path().join("out");
+    write_file(&out_dir.join("资料").join("说明.txt"), b"stale");
+    write_file(&out_dir.join("资料").join("多余.txt"), b"keep");
+
+    let outcome = extract_with(&zip_path, &out_dir, OverwritePolicy::Replace);
+    assert!(
+        !outcome.has_failures(),
+        "同名目录应合并写入而不是失败：{:?}",
+        outcome.failed
+    );
+    assert_eq!(
+        fs::read(out_dir.join("资料").join("说明.txt")).expect("read"),
+        b"v1",
+        "冲突文件应被替换"
+    );
+    assert_eq!(
+        fs::read(out_dir.join("资料").join("多余.txt")).expect("read"),
+        b"keep",
+        "替换同名目录不应删除目录内的无关文件"
+    );
+    assert_eq!(
+        fs::read(out_dir.join("资料").join("子目录").join("b.txt")).expect("read"),
+        b"b1",
+        "嵌套新文件应正常落盘"
+    );
+}
+
+#[test]
 fn skip_policy_keeps_existing_file_and_counts_it() {
     let temp = tempfile::tempdir().expect("tempdir");
     let zip_path = sample_zip(temp.path());

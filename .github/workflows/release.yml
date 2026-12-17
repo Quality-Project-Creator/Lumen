@@ -43,7 +43,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
-      - run: cargo build --release -p lumen
+      - run: cargo build --release -p lumen --locked
 
       # 打包脚本统一用 bash（三类 runner 都自带 bash）。
       - name: Package (Linux)
@@ -66,15 +66,16 @@ jobs:
           APP="dist/Lumen.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/release/lumen "$APP/Contents/MacOS/lumen"
-          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          VERSION="${GITHUB_REF_NAME#v}"
+          cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleName</key><string>Lumen</string>
             <key>CFBundleIdentifier</key><string>app.lumen.Lumen</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleExecutable</key><string>lumen</string>
             <key>LSMinimumSystemVersion</key><string>11.0</string>
@@ -132,3 +133,15 @@ jobs:
 
             - 三平台构建产物见附件，`SHA256SUMS.txt` 为校验和。
             - 安装器/签名/文件关联注册在 v0.1.1 补齐；当前为可执行压缩包。
+
+            ### 已知问题（beta 阶段）
+
+            - **[P2] 压缩包体积显示**：右侧「压缩包详情」的「大小」是压缩包文件体积，
+              「解压后」才是内容总量；beta 阶段不承诺与系统文件管理器四舍五入完全一致。
+            - **[P3] 新建包权限**：按 0666 与 umask 收敛（常见 0644）；umask 更严时以系统设置为准。
+            - **[P3] 图片预览**：HEIC/AVIF 等解码器不支持的格式提示「解压后打开」；
+              极少数 PNG 会触发 GPUI 图片管线的一条内部告警（已默认关闭该日志目标），预览本身正常。
+            - **[P3] 解压面板**：切换「遇到同名文件」策略时说明行固定占位，仍有 1px 级重排；
+              图标视图上万条目未做虚拟滚动（v0.1.1）。
+
+            详见 `CHANGELOG.md` 与 `docs/release-notes-v0.1.0-beta.md`。

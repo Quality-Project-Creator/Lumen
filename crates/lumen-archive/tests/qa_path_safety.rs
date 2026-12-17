@@ -8,7 +8,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use lumen_archive::{extract_archive, Archive, CancelToken, ExtractOptions, NullProgress};
-use lumen_core::{EntryKind, ErrorCode};
+use lumen_core::ErrorCode;
+// 只有 Unix 的符号链接用例会断言条目类型；Windows 上按条件导入，
+// 否则 `-D warnings` 会把未使用的 import 判成错误（CI clippy/windows）。
+#[cfg(unix)]
+use lumen_core::EntryKind;
 
 /// 构造只含指定条目的 ZIP，用于注入恶意/畸形路径。
 fn poisoned_zip(path: &Path, entries: &[(&str, &[u8])]) {

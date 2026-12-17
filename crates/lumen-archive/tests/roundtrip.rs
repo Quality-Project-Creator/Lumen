@@ -27,6 +27,71 @@ fn sample_tree(root: &Path) -> PathBuf {
 }
 
 #[test]
+fn archive_info_reports_file_size_not_uncompressed_total() {
+    // QA-019：包级「大小」显示的是压缩包文件体积，不是解压后总量。
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = sample_tree(temp.path());
+    let zip_path = temp.path().join("size.zip");
+    create_zip(
+        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+        &NullProgress,
+        &CancelToken::new(),
+    )
+    .expect("create");
+
+    let on_disk = fs::metadata(&zip_path).expect("stat zip").len();
+    let archive = Archive::open(&zip_path).expect("open");
+    assert_eq!(archive.info().file_size, on_disk);
+    // 解压后总量单独一个字段，不受包体积影响。
+    assert_eq!(
+        archive.info().summary.total_uncompressed,
+        archive
+            .entries()
+            .iter()
+            .filter(|entry| !entry.is_dir())
+            .map(|entry| entry.size)
+            .sum::<u64>()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn created_zip_permissions_follow_umask() {
+    // QA-021：`tempfile` 默认 0600，persist 之后成品也就只有所有者可读；
+    // 现在按 0666 交给内核收敛 umask，应与普通 `File::create` 的权限一致。
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let probe = temp.path().join("probe.txt");
+    fs::write(&probe, b"x").expect("probe");
+    let expected = fs::metadata(&probe)
+        .expect("stat probe")
+        .permissions()
+        .mode()
+        & 0o777;
+
+    let source = temp.path().join("a.txt");
+    fs::write(&source, b"hello").expect("source");
+    let destination = temp.path().join("out.zip");
+    create_zip(
+        &CreateZipOptions::new(destination.clone(), vec![source]),
+        &NullProgress,
+        &CancelToken::new(),
+    )
+    .expect("create zip");
+
+    let mode = fs::metadata(&destination)
+        .expect("stat zip")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(
+        mode, expected,
+        "新建压缩包权限 {mode:o} 应与 0666 & !umask（{expected:o}）一致"
+    );
+}
+
+#[test]
 fn create_open_read_round_trip() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());

@@ -762,8 +762,10 @@ impl LumenApp {
         let summary = &info.summary;
         let rows = vec![
             components::property_row("格式", info.format.label_zh(), theme),
+            // 包级「大小」= 压缩包文件本身；解压后总量单独一行，避免与条目「大小」混淆（QA-019）。
+            components::property_row("大小", units::format_bytes(info.file_size), theme),
             components::property_row(
-                "大小",
+                "解压后",
                 units::format_bytes(summary.total_uncompressed),
                 theme,
             ),
@@ -1688,15 +1690,19 @@ impl LumenApp {
                     }),
                 ),
         );
-        if form.overwrite == OverwritePolicy::Ask {
-            push_child(
-                &mut children,
-                div()
-                    .text_size(px(11.0))
-                    .text_color(theme.tertiary_text())
-                    .child("选择「询问」时，若目标已存在同名项目，会先提示你选择处理方式。"),
-            );
-        }
+        // 固定预留说明行的高：切换策略时文案出现/消失不会让面板高度跳动（QA-023）。
+        push_child(
+            &mut children,
+            div()
+                .h(px(16.0))
+                .text_size(px(11.0))
+                .text_color(theme.tertiary_text())
+                .child(if form.overwrite == OverwritePolicy::Ask {
+                    "选择「询问」时，若目标已存在同名项目，会先提示你选择处理方式。"
+                } else {
+                    ""
+                }),
+        );
 
         let open_when_done = form.open_when_done;
         push_child(

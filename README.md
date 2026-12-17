@@ -6,8 +6,9 @@
 - 技术栈：Rust + GPUI
 - 原则：不重复造轮子（压缩/解压复用成熟 crate）、本地优先、安全默认、完全免费
 
-> 当前状态：**v0.1 工程骨架**。MVP 闭环为「打开 → 浏览 → 解压 → 创建 ZIP」，
+> 当前状态：**v0.1.0-beta**（tag `v0.1.0-beta`）。MVP 闭环为「打开 → 浏览 → 解压 → 创建 ZIP」，
 > 界面按《Lumen 产品原型规格 v0.1》的布局与令牌搭建；RAR、Mini 窗口、7Z 创建、加密创建、分卷按版本排期。
+> 变更记录见 [CHANGELOG.md](CHANGELOG.md)，本版发布说明见 [docs/release-notes-v0.1.0-beta.md](docs/release-notes-v0.1.0-beta.md)。
 
 ## 快速开始
 
@@ -21,13 +22,43 @@ cargo run -p lumen -- 照片集.zip   # 打开一个压缩包
 cargo run -p lumen                # 空窗口
 ```
 
+## 构建
+
+工具链：Rust 1.85+（`rust-toolchain.toml` 固定为 stable + rustfmt/clippy）。
+
+| 平台 | 前置条件 | 构建命令 |
+| --- | --- | --- |
+| Linux | 上面的 apt 依赖（GPUI 需要 X11/Wayland + Vulkan + fontconfig），`pkg-config`、C 工具链 | `cargo build --release -p lumen --locked` → `target/release/lumen` |
+| macOS | Xcode Command Line Tools（`xcode-select --install`） | 同上 → `target/release/lumen` |
+| Windows | MSVC Build Tools（含 “Desktop development with C++”） | `cargo build --release -p lumen --locked` → `target\release\lumen.exe` |
+
+三平台 CI 会自动安装依赖并跑 fmt / clippy / test / build；发布产物由 `.github/workflows/release.yml`
+在 `v*` tag 上打包（Linux `.tar.gz`、macOS `.app` 的 `.tar.gz`、Windows `.zip` + `SHA256SUMS.txt`）。
+
+## 已知限制
+
+| 限制 | 影响 | 计划 |
+| --- | --- | --- |
+| 图标视图未虚拟滚动 | 单目录上万项时滚动不如列表流畅，建议切列表视图 | v0.1.1 |
+| 「大小」与「解压后」分两行显示（QA-019） | beta 不承诺与系统文件管理器换算逐字节一致 | 观察反馈 |
+| 新建包权限随 umask（QA-021） | umask 比 0022 更严时其他用户不可读 | 可在系统设置调整 |
+| 图片预览 | HEIC / AVIF 不支持，提示「解压后打开」；极少数 PNG 会触发一条 GPUI 内部解码告警（日志目标已关闭） | v0.1.1 |
+| 解压面板切换策略有 1px 级重排（QA-023） | 纯观感 | v0.1.1 |
+| `.tar.xz` 打开需一次有界物化 | 大包需要等量系统临时磁盘空间 | v0.1.1 流式免落盘 |
+| RAR / ISO 未支持 | 格式覆盖少两类 | RAR 见 ADR-0003，ISO 排 v0.2 |
+| 设置页、系统右键、文件关联、深色模式、多语言 | 规格中标注 v0.2+ | 按路线图 |
+| 未签名、无安装器 | macOS 需在隐私与安全性里放行 | v0.1.1 |
+
+完整清单见 [docs/architecture.md](docs/architecture.md) 第 13 章。
+
 ## 校验
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --all-targets
-cargo build --workspace --release
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --all-targets --locked
+cargo build --workspace --release --locked
+cargo deny --all-features check     # 需要 cargo-deny 0.22.3
 ```
 
 ## 仓库结构
@@ -46,9 +77,15 @@ docs/adr/               技术决策记录
 
 - [架构设计](docs/architecture.md)
 - [技术决策记录](docs/adr/README.md)
+- [更新日志](CHANGELOG.md)
+- [v0.1.0-beta 发布说明](docs/release-notes-v0.1.0-beta.md)
 - [开发规范](CONTRIBUTING.md)
 
 ## 许可证
 
-本项目以 MIT OR Apache-2.0 双许可发布；第三方依赖许可证清单见 `docs/architecture.md` 第 7 章，
-CI 通过 `cargo deny` 持续校验。
+本项目以 **MIT OR Apache-2.0** 双许可发布，可任选其一：
+
+- [LICENSE-MIT](LICENSE-MIT)
+- [LICENSE-APACHE](LICENSE-APACHE)
+
+第三方依赖许可证清单见 `docs/architecture.md` 第 7 章，CI 通过 `cargo deny` 持续校验。

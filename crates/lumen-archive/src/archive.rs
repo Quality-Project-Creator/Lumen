@@ -52,6 +52,8 @@ pub struct ArchiveInfo {
     pub path: PathBuf,
     pub format: ArchiveFormat,
     pub summary: ArchiveSummary,
+    /// 压缩包文件本身的字节数（不是解压后总量）。
+    pub file_size: u64,
 }
 
 enum Backend {
@@ -140,10 +142,15 @@ impl Archive {
 
         let summary =
             ArchiveSummary::from_entries(path.to_string_lossy().into_owned(), format, &entries);
+        // 包级「大小」是压缩包文件本身的体积，不是解压后总量（QA-019）。
+        let file_size = std::fs::metadata(&path)
+            .map(|meta| meta.len())
+            .unwrap_or_default();
         let info = ArchiveInfo {
             path,
             format,
             summary,
+            file_size,
         };
 
         Ok(Self {

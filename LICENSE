@@ -1,0 +1,12 @@
+Lumen 采用双许可：你可以任选 MIT 或 Apache-2.0 之一使用本项目。
+
+  * MIT 许可：见 [LICENSE-MIT](LICENSE-MIT)
+  * Apache-2.0 许可：见 [LICENSE-APACHE](LICENSE-APACHE)
+
+SPDX-License-Identifier: MIT OR Apache-2.0
+
+除非你明确另行说明，你提交给本项目的任何贡献（依照 Apache-2.0 的定义）
+都应按上述双许可授权，且不附加任何额外条款。
+
+第三方依赖的许可证清单见 `docs/architecture.md` 第 7 章，CI 通过 `cargo deny`
+持续校验。

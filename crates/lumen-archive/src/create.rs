@@ -115,9 +115,7 @@ pub fn create_zip(
     // 清理同一目录下超过 24 小时的创建残留（LS-10）。
     crate::cleanup::cleanup_stale_artifacts(&parent);
 
-    let temp = tempfile::Builder::new()
-        .prefix(crate::cleanup::CREATE_PREFIX)
-        .suffix(".zip")
+    let temp = temp_archive_builder()
         .tempfile_in(&parent)
         .map_err(|err| LumenError::from_io(&err, "无法创建临时文件"))?;
 
@@ -198,6 +196,21 @@ pub fn create_zip(
         bytes_in: total_bytes,
         bytes_out,
     })
+}
+
+/// 新建压缩包的临时文件构造器。
+///
+/// `tempfile` 默认建 0600 的文件，`persist` 之后成品也就只有所有者可读（QA-021）。
+/// 这里改成 0666，由内核按 umask 收敛（常见 0644），与常规 `File::create` 一致。
+fn temp_archive_builder() -> tempfile::Builder<'static, 'static> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(crate::cleanup::CREATE_PREFIX).suffix(".zip");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    builder
 }
 
 fn validate_destination_name(destination: &Path) -> Result<()> {

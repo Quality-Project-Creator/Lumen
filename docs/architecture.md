@@ -539,6 +539,11 @@ bidi/控制字符显示转义（LS-14）、许可证与 SBOM 合规（LS-15）�
 | 重复/重叠来源 | 创建前按条目名去重，不再让底层以 `InvalidArchive` 失败 | `create.rs` |
 | AES-256 ZIP | `zip` 打开 `aes-crypto`（纯 Rust 的 aes/hmac/pbkdf2/sha1） | 根 `Cargo.toml` |
 | 依赖许可证门禁 | `deny.toml` 允许 `NCSA`（rav1e ← image/avif ← gpui 的 AND 表达式）与 `0BSD`/`MIT-0` | `deny.toml` |
+| 包级「大小」口径（QA-019） | `ArchiveInfo.file_size` 记录压缩包文件体积，「解压后」单列显示内容总量 | `archive.rs`、`root.rs::inspector_archive` |
+| 新建包权限（QA-021） | 临时文件按 0666 创建，由内核按 umask 收敛（常见 0644），不再固定 0600 | `create.rs::temp_archive_builder` |
+| 图片解码日志噪音（QA-022） | 默认过滤器关闭 `gpui::asset_cache` / `gpui::assets` 目标，预览仍正常 | `lumen-app/src/main.rs::init_tracing` |
+| 解压面板高度跳动（QA-023） | 策略说明行固定 16px 占位，切换策略不再改变面板高度 | `root.rs::extract_sheet` |
+| 发布工程 | 版本 `0.1.0-beta`、`LICENSE` / `LICENSE-MIT` / `LICENSE-APACHE`、`CHANGELOG.md`、发布说明 | 仓库根、`docs/release-notes-v0.1.0-beta.md` |
 
 ---
 
@@ -550,9 +555,9 @@ bidi/控制字符显示转义（LS-14）、许可证与 SBOM 合规（LS-15）�
 | --- | --- | --- |
 | 格式 | `cargo fmt --all -- --check` | ✅ 通过 |
 | 静态检查 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 warning |
-| 单元/集成测试 | `cargo test --workspace --all-targets` | ✅ 218 通过（含 QA 验收补的 65 条：密码/取消清理/创建规则/错误码/规模/覆盖冲突/路径安全/表单） |
-| 依赖门禁 | `cargo deny check` | ✅ advisories / bans / licenses / sources 全绿（含 rav1e 的 NCSA） |
-| 调试构建 | `cargo build -p lumen` | ✅ 产出可执行文件 |
+| 单元/集成测试 | `cargo test --workspace --all-targets --locked` | ✅ 221 通过（QA 验收 66 条 + 安全复验回归；其中 QA 补丁 0006 后基线为 218） |
+| 依赖门禁 | `cargo deny --all-features check`（cargo-deny 0.22.3） | ✅ advisories / bans / licenses / sources 全绿（含 rav1e 的 NCSA） |
+| 调试构建 | `cargo build -p lumen --locked` | ✅ 产出可执行文件（`0.1.0-beta`） |
 | 发布构建 | `cargo build --workspace --release` | ✅ 通过 |
 | 安全 PoC 复核 | 审计样本 `pocs/*`（见交付报告） | ✅ LS-01/02/03 已阻断；`tar-xz-block-600m.tar.xz`（91,648 B → 600 MiB）打开被 `OPEN-06` 拒绝，VmHWM 5.1 MB / 0.45 s（debug）、3.0 MB / 0.13 s（release） |
 | X11 冒烟运行 | `DISPLAY=:99 lumen pack.zip`（Xvfb + lavapipe） | ✅ 窗口正常显示；打开/浏览/解压/创建/预览按预期工作 |

@@ -5,8 +5,10 @@ on:
     branches: ["**"]
   pull_request:
 
+# 同一分支的 push 与 PR 共用一个并发组：新提交会取消旧运行，
+# 避免「push 一次 + PR 一次」把同一份代码跑两遍（QA 最终报告第六节）。
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -28,7 +30,7 @@ jobs:
   clippy:
     name: clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -49,12 +51,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -73,12 +75,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
-      - run: cargo test --workspace --all-targets
+      - run: cargo test --workspace --all-targets --locked
 
   build:
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +99,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
-      - run: cargo build --workspace --release
+      - run: cargo build --workspace --release --locked
 
   deny:
     name: deny (licenses / advisories)
@@ -105,7 +107,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # 不用 `EmbarkStudios/cargo-deny-action@v2`：它每次都拉取镜像里的最新 CLI，
+      # 上游行为一变门禁就会莫名变红。这里固定 CLI 版本（与本地验证一致）。
+      - uses: taiki-e/install-action@v2
         with:
-          command: check
-          arguments: --all-features
+          tool: cargo-deny@0.22.3
+      - run: cargo deny --all-features check

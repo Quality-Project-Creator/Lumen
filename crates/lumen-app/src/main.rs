@@ -63,7 +63,11 @@ fn main() {
 }
 
 fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // 默认只记 info；`gpui::asset_cache` 的 `Failed to load asset` 是 GPUI 图片/资源管线的
+    // 内部错误（预览解码失败时界面自己会给提示），会把用户日志刷满（QA-022），默认关掉。
+    let default_filter = "info,gpui::asset_cache=off,asset_cache=off,gpui::assets=off";
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)
