@@ -797,7 +797,8 @@ fn extract_removes_stale_staging_directories() {
     let stale = out.join(".lumen-stage-crashed");
     fs::create_dir_all(&stale).expect("mkdir stale");
     let when = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 60 * 60);
-    std::fs::File::open(&stale)
+    // Windows 不允许用普通 `File::open` 打开目录改时间，统一走 cleanup 里的安全实现。
+    lumen_archive::open_for_times(&stale)
         .expect("open dir")
         .set_times(fs::FileTimes::new().set_modified(when))
         .expect("backdate");
