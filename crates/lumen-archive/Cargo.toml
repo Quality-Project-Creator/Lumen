@@ -1,0 +1,24 @@
+[package]
+name = "lumen-archive"
+description = "Lumen 的压缩包读写层：格式识别、目录读取、暂存式解压、ZIP 创建。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+lumen-core.workspace = true
+zip.workspace = true
+tar.workspace = true
+flate2.workspace = true
+bzip2.workspace = true
+lzma-rust2.workspace = true
+sevenz-rust2.workspace = true
+walkdir.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

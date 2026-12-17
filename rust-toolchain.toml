@@ -1,0 +1,7 @@
+[toolchain]
+# CI 与本机统一使用 stable，并显式声明所需组件。
+# 若需要锁定到具体版本以复现问题，把 channel 改成 "1.90.0" 之类的精确版本，
+# 并在 PR 中说明原因（见 docs/adr/0006-ci-matrix.md）。
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

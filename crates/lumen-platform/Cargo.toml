@@ -1,0 +1,22 @@
+[package]
+name = "lumen-platform"
+description = "Lumen 的跨平台抽象：路径、文件管理器、废纸篓、系统集成与快捷键文案。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+lumen-core.workspace = true
+dirs.workspace = true
+trash.workspace = true
+open.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

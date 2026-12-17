@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: lumen-linux-x64
+          - os: macos-latest
+            artifact: lumen-macos
+          - os: windows-latest
+            artifact: lumen-windows-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux deps (GPUI)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libvulkan-dev libssl-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-${{ matrix.os }}
+      - run: cargo build --release -p lumen
+
+      # 打包脚本统一用 bash（三类 runner 都自带 bash）。
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/release/lumen dist/
+          cp README.md dist/
+          tar -czf "dist/${ARTIFACT}-${GITHUB_REF_NAME}.tar.gz" -C dist lumen README.md
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
+
+      - name: Package (macOS .app bundle)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="dist/Lumen.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/lumen "$APP/Contents/MacOS/lumen"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Lumen</string>
+            <key>CFBundleIdentifier</key><string>app.lumen.Lumen</string>
+            <key>CFBundleVersion</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleExecutable</key><string>lumen</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+          </dict>
+          </plist>
+          PLIST
+          cp README.md dist/
+          tar -czf "dist/${ARTIFACT}-${GITHUB_REF_NAME}.tar.gz" -C dist Lumen.app README.md
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/release/lumen.exe dist/
+          cp README.md dist/
+          cd dist && 7z a "${ARTIFACT}-${GITHUB_REF_NAME}.zip" lumen.exe README.md
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
+
+      - name: Generate checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          for file in *.tar.gz *.zip; do
+            [ -e "$file" ] || continue
+            sha256sum "$file" >> SHA256SUMS.txt 2>/dev/null || shasum -a 256 "$file" >> SHA256SUMS.txt
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: publish GitHub release
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/*
+          body: |
+            Lumen ${{ github.ref_name }}
+
+            - 三平台构建产物见附件，`SHA256SUMS.txt` 为校验和。
+            - 安装器/签名/文件关联注册在 v0.1.1 补齐；当前为可执行压缩包。

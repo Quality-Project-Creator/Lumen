@@ -1,0 +1,22 @@
+[package]
+name = "lumen-ui"
+description = "Lumen 的 GPUI 视图层：设计令牌、窗口状态与主窗口骨架。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+lumen-core.workspace = true
+lumen-archive.workspace = true
+lumen-platform.workspace = true
+gpui.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
