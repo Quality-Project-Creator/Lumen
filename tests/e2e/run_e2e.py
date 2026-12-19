@@ -1380,6 +1380,9 @@ def main() -> int:
         "input_probe": probe,
         "video_error": video_error,
         "video_notes": harness.recorder.notes,
+        # 截图失败原因进报告：artifact 里没 screenshots 时要能一眼看出是哪一步坏掉。
+        "screenshot_errors": harness.shot.failures[-8:],
+        "screenshots": sorted(path.name for path in harness.shots_dir.glob("*.png")),
         "cases": cases,
         "summary": summary,
     }

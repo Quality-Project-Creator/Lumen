@@ -221,7 +221,22 @@ Windows 上若探针判定按键未送达，整轮标记 RESTRICTED 并输出
 | 之前无法判断「注入失败 / 消息没到 / 应用忽略」 | 缺少分层诊断 | 新增：①记事本对照（同一套调用能否出字）；②三种注入方式 `vk` / `scancode` / `KEYEVENTF_UNICODE` 分别在记事本和 Lumen 上记录结果；③`EnumWindows` 列出 Lumen 进程全部顶层窗口（class/title/pid/tid）+ 线程列表；④应用侧 `LUMEN_INPUT_TRACE=1` 时用线程级 `WH_GETMESSAGE` 钩子在 GPUI 之前记录 `WM_KEYDOWN/WM_CHAR`（默认关闭）；⑤点击坐标标注截图 |
 | Windows artifact 缺 screenshots | 阻断分支没有任何用例截图，probe 的截图若失败目录就是空的；上传按子目录 glob 会整个漏掉 | 启动时固定截一张 `startup.png`；上传改成整目录 `artifacts/e2e/` + `if-no-files-found: ignore` |
 
-## 12. 已知限制
+## 12. 第五轮（旧实现覆盖新实现）的结论与修复
+
+第四轮的修复方向是对的（`INPUT` 改成含 `MOUSEINPUT` 的联合体、x64 = 40 字节），
+但驱动里 `Input` 类**后部还留着同名的旧方法**（旧的 `_windows_key` /
+`_windows_unicode_key`，只声明 `KEYBDINPUT`，32 字节且不检查返回值）。
+Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与顶层探针实际
+仍在走 32 字节的旧路径：`SendInput` 静默返回 0，事件被丢弃。
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| `vk`/`scancode` 在记事本和 Lumen 都能送达（`send_text` 走新实现），但 `hotkey("a")`、正常用例的 `type_text` 依旧无输入 | 同名旧方法定义在新实现之后，覆盖了 40 字节版本 | 删掉所有旧键盘实现，`Input` 只保留一套：`_send_input()`（校验返回值）+ `_keyboard_event(mode=vk/scancode/unicode)` + `send_text()` + `_windows_mouse()`；`hotkey`/`type_text`/探针全部走这条链 |
+| 结构尺寸再次回归也无人发现 | 没有断言 | 模块加载时断言 `ctypes.sizeof(_INPUT) == 40`（x64）/`28`（x86），不对就直接 `AssertionError` |
+| `type_text` 该用哪种注入方式不明确 | 三种方式混用 | 默认 `vk`（唯一在真机上验证过能送达 GPUI 并被根视图处理的方式）；非 ASCII 走剪贴板 + 真实 Ctrl/Cmd+V；`unicode` 只留给 `keyboard_layers()` 诊断 |
+| Windows artifact 仍无 `screenshots/` | `Screenshot.capture()` 的兜底分支被错位塞到了 `annotate()` 的 `return` 之后（永远执行不到），函数体只剩 ffmpeg 一支；而 Windows/macOS 的截图命令把**输出**选项 `-frames:v 1` 放在了 `-i` 之前，ffmpeg 每次报错 → `capture()` 返回 `None` | 截图命令改成 `-f gdigrab -i desktop -frames:v 1 -y`（macOS 同理）；`capture()` 重写为「ffmpeg → PowerShell .NET `CopyFromScreen`（Windows）→ PyAutoGUI → PIL `ImageGrab`」逐级兜底，每种手段的失败原因记进 `screenshot_errors`；用例失败时固定截 `screenshots/<case>-failure.png` |
+
+## 13. 已知限制
 
 - Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
   输入可能被丢弃；CI 的普通用户会话不受影响。

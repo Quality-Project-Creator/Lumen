@@ -303,8 +303,30 @@ class Input:
         self.pid: int | None = None
         self.send_failures = 0
         if IS_WINDOWS:
-            self.user32 = ctypes.windll.user32
-            self._extra = (ctypes.c_ulong * 2)()
+            # use_last_error=True：SendInput 失败后要靠 GetLastError 区分 UIPI 拒绝等原因。
+            self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+            # 显式声明签名：x64 上句柄/指针默认会被截成 32 位，注入就打到空处去了。
+            self.user32.SendInput.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_int]
+            self.user32.SendInput.restype = ctypes.c_uint
+            self.user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
+            self.user32.MapVirtualKeyW.restype = ctypes.c_uint
+            self.user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+            self.user32.SetCursorPos.restype = ctypes.c_bool
+            self.user32.GetForegroundWindow.restype = ctypes.c_void_p
+            self.user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+            self.user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            self.user32.BringWindowToTop.argtypes = [ctypes.c_void_p]
+            self.user32.SetFocus.argtypes = [ctypes.c_void_p]
+            self.user32.GetWindowThreadProcessId.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            self.user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+            self.user32.AttachThreadInput.argtypes = [
+                ctypes.c_ulong,
+                ctypes.c_ulong,
+                ctypes.c_bool,
+            ]
         elif IS_MACOS:
             import Quartz  # type: ignore
 
@@ -509,6 +531,101 @@ class Input:
         self._windows_mouse(x, y, 0x0004, 1)
         time.sleep(0.1)
 
+    # -- Windows 键鼠注入（唯一实现，全部走 40 字节 INPUT + SendInput） ----
+    def _send_input(self, event, context: str) -> None:
+        """发送一条 `INPUT` 并**校验** `SendInput` 的返回值。
+
+        结构尺寸不对（把 KEYBDINPUT 当成整个 INPUT 只有 32 字节）时 SendInput
+        不抛错、只返回 0，事件被静默丢弃；第四轮 Windows 全灭就是这个原因。
+        这里把返回值当硬约束：只要不是 1 就直接失败，不再「看起来发了」。
+        """
+        ctypes.set_last_error(0)
+        sent = self.user32.SendInput(
+            1, ctypes.cast(ctypes.byref(event), ctypes.c_void_p), ctypes.sizeof(event)
+        )
+        if sent != 1:
+            self.send_failures += 1
+            raise RuntimeError(
+                f"SendInput 失败（{context}）：sent={sent} "
+                f"last_error={ctypes.get_last_error()} sizeof={ctypes.sizeof(event)}"
+            )
+
+    def _keyboard_event(self, vk: int, is_down: bool, mode: str = "vk", char: str = "") -> None:
+        """注入一条键盘事件。
+
+        - `vk`（默认）：填 `wVk`，同时补 `wScan`，最贴近真实键盘；
+        - `scancode`：只填扫描码（`KEYEVENTF_SCANCODE`），兼容性对照；
+        - `unicode`：`KEYEVENTF_UNICODE`，仅作诊断（GPUI 的 Windows 后端不读它）。
+        """
+        event = _INPUT()
+        event.type = 1  # INPUT_KEYBOARD
+        ki = event.u.ki
+        if mode == "unicode":
+            ki.wVk = 0
+            ki.wScan = ord(char)
+            ki.dwFlags = 0x0004  # KEYEVENTF_UNICODE
+        elif mode == "scancode":
+            ki.wVk = 0
+            ki.wScan = self.user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
+            ki.dwFlags = 0x0008  # KEYEVENTF_SCANCODE
+        else:
+            ki.wVk = vk
+            ki.wScan = self.user32.MapVirtualKeyW(vk, 0)
+            ki.dwFlags = 0
+        if vk in _WINDOWS_EXTENDED_VK:
+            ki.dwFlags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
+        if not is_down:
+            ki.dwFlags |= 0x0002  # KEYEVENTF_KEYUP
+        self._send_input(event, f"键盘 {mode} vk={vk:#04x} down={is_down}")
+
+    def _windows_mouse(
+        self,
+        x: int,
+        y: int,
+        flags: int,
+        button: int = 1,
+        clicks: int = 1,
+        wheel: int = 0,
+    ) -> None:
+        """真实鼠标事件：`SetCursorPos` 定位 + 40 字节 `INPUT` 注入按键。
+
+        flags 为 0 表示「只移动」（SetCursorPos 本身就会让窗口收到 WM_MOUSEMOVE）。
+        """
+        self.user32.SetCursorPos(int(x), int(y))
+        if flags == 0:
+            return
+        event = _INPUT()
+        event.type = 0  # INPUT_MOUSE
+        event.u.mi.dx = 0
+        event.u.mi.dy = 0
+        event.u.mi.dwFlags = flags
+        event.u.mi.mouseData = (wheel & 0xFFFFFFFF) if wheel else 0
+        self._send_input(event, f"鼠标 flags={flags:#06x}")
+
+    def send_text(self, text: str, mode: str = "vk") -> None:
+        """逐字符注入文本（Windows）。
+
+        `vk` 是**唯一在真机上验证过能送达 GPUI 并被根视图处理**的方式；
+        `scancode` / `unicode` 只用于 `keyboard_layers()` 的分层诊断。
+        """
+        for char in text:
+            if mode == "unicode":
+                self._keyboard_event(0, True, "unicode", char)
+                self._keyboard_event(0, False, "unicode", char)
+                time.sleep(0.01)
+                continue
+            entry = _windows_char_key(char)
+            if entry is None:
+                raise RuntimeError(f"Windows 键位表缺少字符：{char!r}")
+            vk, shift = entry
+            if shift:
+                self._keyboard_event(_windows_vk("shift"), True, mode)
+            self._keyboard_event(vk, True, mode)
+            self._keyboard_event(vk, False, mode)
+            if shift:
+                self._keyboard_event(_windows_vk("shift"), False, mode)
+            time.sleep(0.012)
+
     def hotkey(self, spec: str, delay: float = 0.06) -> None:
         """`ctrl+shift+1` / `alt+3` / `ctrl+a` 这样的组合键。"""
         parts = [part.strip().lower() for part in spec.split("+") if part.strip()]
@@ -519,11 +636,15 @@ class Input:
         if IS_WINDOWS:
             self.ensure_foreground(spec)
             for modifier in modifiers:
-                self._windows_key(_windows_vk(modifier), True)
-            self._windows_key(_windows_vk(key), True)
-            self._windows_key(_windows_vk(key), False)
+                self._keyboard_event(_windows_vk(modifier), True)
+                time.sleep(0.02)
+            self._keyboard_event(_windows_vk(key), True)
+            time.sleep(0.02)
+            self._keyboard_event(_windows_vk(key), False)
+            time.sleep(0.02)
             for modifier in reversed(modifiers):
-                self._windows_key(_windows_vk(modifier), False)
+                self._keyboard_event(_windows_vk(modifier), False)
+                time.sleep(0.02)
             return
         if IS_MACOS:
             flags = 0
@@ -571,10 +692,18 @@ class Input:
         """逐字符输入（ASCII 走真实键码，非 ASCII 走系统剪贴板）。"""
         if IS_WINDOWS:
             self.ensure_foreground("输入文本")
-            for char in text:
-                for is_down in (True, False):
-                    self._windows_unicode_key(char, is_down)
-                time.sleep(0.01)
+            if all(ord(char) < 128 for char in text):
+                # vk/scancode 是验证过能送达 GPUI 的方式（unicode 模式只留作诊断）。
+                self.send_text(text, "vk")
+            else:
+                # 非 ASCII：写系统剪贴板再发真实的 Ctrl+V（应用走粘贴分支）。
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", f"Set-Clipboard -Value '{text}'"],
+                    capture_output=True,
+                    timeout=20,
+                )
+                self.hotkey("ctrl+v")
+                time.sleep(0.1)
             return
         if IS_MACOS:
             if all(ord(char) < 128 for char in text):
@@ -617,168 +746,6 @@ class Input:
 
     def key(self, name: str) -> None:
         self.hotkey(name)
-
-    # -- 平台实现细节 -----------------------------------------------------
-    def _windows_mouse(
-        self, x: int, y: int, flags: int, button: int, clicks: int = 1, wheel: int = 0
-    ) -> None:
-        user32 = self.user32
-        width = user32.GetSystemMetrics(78) or 1920
-        height = user32.GetSystemMetrics(79) or 1080
-        normalized_x = int(x * 65535 / max(width - 1, 1))
-        normalized_y = int(y * 65535 / max(height - 1, 1))
-        if flags in (0x0002, 0x0004):
-            flags |= 0x8000 | 0x0001
-        if flags == 0x0800:
-            flags |= 0x8000 | 0x0001
-        if flags == 0:
-            flags = 0x0001 | 0x8000
-        event = _INPUT()
-        event.type = 0
-        event.u.mi.dx = normalized_x
-        event.u.mi.dy = normalized_y
-        event.u.mi.mouseData = wheel if wheel else (0x0010 if button == 2 else 0)
-        event.u.mi.dwFlags = flags
-        self._send_input(event)
-
-    def _send_input(self, event) -> int:
-        """发送一条 INPUT 并检查返回值。
-
-        之前键盘注入一直「静默无效」，就是因为键盘版 `INPUT` 结构少了联合体填充
-        （32 B vs 真正的 40 B），SendInput 直接返回 0，而我们从不看返回值。
-        """
-        sent = self.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_INPUT))
-        if sent != 1:
-            self.send_failures += 1
-            if self.send_failures <= 5:
-                log(
-                    f"SendInput 失败 type={event.type} "
-                    f"size={ctypes.sizeof(_INPUT)} err={ctypes.get_last_error()}"
-                )
-        return sent
-
-    def _keyboard_event(self, vk: int, is_down: bool, mode: str = "vk", char: str = "") -> None:
-        event = _INPUT()
-        event.type = 1
-        up = 0 if is_down else 0x0002
-        if mode == "unicode":
-            event.u.ki.wVk = 0
-            event.u.ki.wScan = ord(char)
-            event.u.ki.dwFlags = 0x0004 | up
-        elif mode == "scancode":
-            event.u.ki.wVk = 0
-            event.u.ki.wScan = self.user32.MapVirtualKeyW(vk, 0)
-            event.u.ki.dwFlags = 0x0008 | up
-        else:  # "vk"：虚拟键 + 扫描码（真实键盘的消息形态）
-            event.u.ki.wVk = vk
-            event.u.ki.wScan = self.user32.MapVirtualKeyW(vk, 0)
-            flags = up
-            if vk in _WINDOWS_EXTENDED_VK:
-                flags |= 0x0001
-            event.u.ki.dwFlags = flags
-        self._send_input(event)
-
-    def _windows_key(self, vk: int, is_down: bool, mode: str = "vk") -> None:
-        self._keyboard_event(vk, is_down, mode)
-
-    def _windows_unicode_key(self, char: str, is_down: bool, mode: str = "unicode") -> None:
-        self._keyboard_event(0, is_down, mode, char)
-
-    def send_text(self, text: str, mode: str = "vk") -> None:
-        """按指定注入方式输入 ASCII 文本（诊断对比用）。"""
-        for char in text:
-            vk = _windows_ascii_vk(char)
-            if vk is None:
-                raise RuntimeError(f"ASCII VK 表缺少字符 {char!r}")
-            self._keyboard_event(vk, True, mode, char)
-            self._keyboard_event(vk, False, mode, char)
-            time.sleep(0.01)
-
-    def key(self, name: str) -> None:
-        self.hotkey(name)
-
-    # -- 平台实现细节 -----------------------------------------------------
-    def _windows_mouse(
-        self, x: int, y: int, flags: int, button: int, clicks: int = 1, wheel: int = 0
-    ) -> None:
-        user32 = self.user32
-        width = user32.GetSystemMetrics(78) or 1920
-        height = user32.GetSystemMetrics(79) or 1080
-        normalized_x = int(x * 65535 / max(width - 1, 1))
-        normalized_y = int(y * 65535 / max(height - 1, 1))
-        if flags in (0x0002, 0x0004):
-            flags |= 0x8000 | 0x0001
-        if flags == 0x0800:
-            flags |= 0x8000 | 0x0001
-        if flags == 0:
-            flags = 0x0001 | 0x8000
-
-        class MOUSEINPUT(ctypes.Structure):
-            _fields_ = [
-                ("dx", ctypes.c_long),
-                ("dy", ctypes.c_long),
-                ("mouseData", ctypes.c_ulong),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.c_void_p),
-            ]
-
-        class INPUT(ctypes.Structure):
-            _fields_ = [("type", ctypes.c_ulong), ("mi", MOUSEINPUT)]
-
-        event = INPUT()
-        event.type = 0
-        event.mi.dx = normalized_x
-        event.mi.dy = normalized_y
-        event.mi.mouseData = wheel if wheel else (0x0010 if button == 2 else 0)
-        event.mi.dwFlags = flags
-        user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
-
-    def _windows_key(self, vk: int, is_down: bool) -> None:
-        class KEYBDINPUT(ctypes.Structure):
-            _fields_ = [
-                ("wVk", ctypes.c_ushort),
-                ("wScan", ctypes.c_ushort),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.c_void_p),
-            ]
-
-        class INPUT(ctypes.Structure):
-            _fields_ = [("type", ctypes.c_ulong), ("ki", KEYBDINPUT)]
-
-        event = INPUT()
-        event.type = 1
-        event.ki.wVk = vk
-        # GPUI 的 Windows 后端从 WM_KEYDOWN 的 lParam 高位取扫描码，
-        # 注入时必须一起给，否则真实窗口里按键名会解析不出来。
-        event.ki.wScan = self.user32.MapVirtualKeyW(vk, 0)
-        flags = 0 if is_down else 0x0002
-        if vk in _WINDOWS_EXTENDED_VK:
-            flags |= 0x0001
-        event.ki.dwFlags = flags
-        self.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
-
-    def _windows_unicode_key(self, char: str, is_down: bool) -> None:
-        class KEYBDINPUT(ctypes.Structure):
-            _fields_ = [
-                ("wVk", ctypes.c_ushort),
-                ("wScan", ctypes.c_ushort),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.c_void_p),
-            ]
-
-        class INPUT(ctypes.Structure):
-            _fields_ = [("type", ctypes.c_ulong), ("ki", KEYBDINPUT)]
-
-        event = INPUT()
-        event.type = 1
-        event.ki.wVk = 0
-        event.ki.wScan = ord(char)
-        event.ki.dwFlags = 0x0004 | (0 if is_down else 0x0002)
-        self.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
-
 
 def _x11_key_name(key: str) -> str:
     """把按键名换成 X11 keysym 名称（`enter` → `Return` 等）。"""
@@ -843,7 +810,13 @@ def _window_title(hwnd: int) -> str:
     """按句柄取窗口标题（用于日志与失败证据）。"""
     if not hwnd:
         return "<none>"
-    user32 = ctypes.windll.user32
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    # 句柄在 x64 上可能超出 32 位：不声明签名会被 ctypes 截断/报错。
+    user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    hwnd = ctypes.c_void_p(int(hwnd))
     length = user32.GetWindowTextLengthW(hwnd)
     if length <= 0:
         return "<untitled>"
@@ -891,21 +864,29 @@ class _INPUT(ctypes.Structure):
     _fields_ = [("type", ctypes.c_ulong), ("u", _INPUTUNION)]
 
 
-def _windows_ascii_vk(char: str) -> int | None:
-    """ASCII 字符 → 虚拟键码（US 布局，诊断与 Notepad 对照用）。"""
-    if char.isalpha():
-        return ord(char.upper())
-    if char.isdigit():
-        return ord(char)
-    return {
-        " ": 0x20,
-        "/": 0xBF,
-        "\\": 0xDC,
-        ".": 0xBE,
-        "-": 0xBD,
-        "_": 0xBD,  # 需要 Shift，诊断里只用小写路径
-        ":": 0xBA,
-    }.get(char)
+if IS_WINDOWS:
+    # Win32 要求 `INPUT` 的 cbSize 与联合体对齐后的尺寸一致；x64 是 40 字节。
+    # 少 8 字节会让 SendInput 静默失败（第四轮 Windows 全灭就是这个原因）。
+    _expected_input_size = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+    assert ctypes.sizeof(_INPUT) == _expected_input_size, (
+        f"INPUT 结构尺寸 {ctypes.sizeof(_INPUT)} != {_expected_input_size}"
+    )
+
+
+def _windows_char_key(char: str) -> tuple[int, bool] | None:
+    """字符 → (虚拟键码, 是否需要 Shift)，由 `VkKeyScanW` 按当前键盘布局解析。
+
+    不能自己硬编码：`/`、`_`、`:`、`Z` 这类字符要么换键位、要么需要 Shift，
+    手写表在 runner 的非 US 布局上会打出别的字符。
+    """
+    if not IS_WINDOWS:
+        return None
+    scan = ctypes.windll.user32.VkKeyScanW(ord(char))
+    if scan in (-1, 0xFFFF):
+        return None
+    vk = scan & 0xFF
+    shift = bool((scan >> 8) & 0x01)
+    return vk, shift
 
 
 def foreground_title() -> str:
@@ -1039,19 +1020,90 @@ def screen_size() -> tuple[int, int]:
 
 
 class Screenshot:
+    """截图。
+
+    截图是失败用例唯一的视觉证据，所以这里逐级兜底，并且把**每种手段的失败原因**
+    都记下来：之前 `capture()` 只剩一个 ffmpeg 分支、后面接的是 `return None`，
+    ffmpeg 参数一错就静默返回 None，artifact 里自然一个 png 都没有。
+    """
+
     def __init__(self, out_dir: Path) -> None:
         self.out_dir = out_dir
         self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.failures: list[str] = []
 
     def capture(self, name: str) -> Path | None:
         path = self.out_dir / f"{name}.png"
-        ffmpeg = shutil.which("ffmpeg")
-        if ffmpeg:
-            command = _capture_command(ffmpeg, path)
-            if command:
-                result = subprocess.run(command, capture_output=True, text=True)
-                if result.returncode == 0 and path.exists() and path.stat().st_size > 0:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        attempts = [("ffmpeg", self._capture_ffmpeg)]
+        if IS_WINDOWS:
+            attempts.append(("powershell", self._capture_powershell))
+        attempts.append(("pyautogui", self._capture_pyautogui))
+        attempts.append(("imagegrab", self._capture_imagegrab))
+        for method, attempt in attempts:
+            recorded = len(self.failures)
+            try:
+                if attempt(path) and path.exists() and path.stat().st_size > 0:
                     return path
+                if len(self.failures) == recorded:
+                    self.failures.append(f"{method}: 未生成有效图片")
+            except Exception as error:  # noqa: BLE001 - 换下一种手段
+                self.failures.append(f"{method}: {error}")
+        log(f"截图失败：{name}（{self.failures[-3:]}）")
+        return None
+
+    def _capture_ffmpeg(self, path: Path) -> bool:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.failures.append("ffmpeg: 未安装")
+            return False
+        command = _capture_command(ffmpeg, path)
+        if not command:
+            return False
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            detail = (result.stderr or "").strip().splitlines()
+            self.failures.append(f"ffmpeg: rc={result.returncode} {detail[-1] if detail else ''}")
+            return False
+        return path.exists() and path.stat().st_size > 0
+
+    def _capture_powershell(self, path: Path) -> bool:
+        """Windows 兜底：直接用 .NET 的 CopyFromScreen（不依赖 ffmpeg 的 gdigrab）。"""
+        script = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+            "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;"
+            "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+            "$g=[System.Drawing.Graphics]::FromImage($bmp);"
+            "$g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);"
+            f"$bmp.Save('{path}',[System.Drawing.Imaging.ImageFormat]::Png);"
+            "$g.Dispose();$bmp.Dispose()"
+        )
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            self.failures.append(f"powershell: rc={result.returncode}")
+            return False
+        return path.exists() and path.stat().st_size > 0
+
+    def _capture_pyautogui(self, path: Path) -> bool:
+        import pyautogui  # type: ignore
+
+        pyautogui.screenshot().save(path)
+        return True
+
+    def _capture_imagegrab(self, path: Path) -> bool:
+        from PIL import ImageGrab  # type: ignore
+
+        ImageGrab.grab().save(path)
+        return True
+
     def annotate(self, source: Path, points: list[tuple[int, int, str]], name: str) -> Path | None:
         """在截图上标出「实际点击的绝对坐标」，用来核对 DPI/阴影偏移。"""
         try:
@@ -1071,26 +1123,14 @@ class Screenshot:
         image.save(target)
         return target
 
-        # 兜底：PyAutoGUI（其底层同样是系统截图 API），再退到 Pillow。
-        try:
-            import pyautogui  # type: ignore
-
-            image = pyautogui.screenshot()
-            image.save(path)
-            return path
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            from PIL import ImageGrab  # type: ignore
-
-            image = ImageGrab.grab()
-            image.save(path)
-            return path
-        except Exception:  # noqa: BLE001
-            return None
-
 
 def _capture_command(ffmpeg: str, path: Path) -> list[str] | None:
+    """单帧截图命令。
+
+    `-frames:v 1` 是**输出**选项，必须放在 `-i` 之后；放在输入端 ffmpeg 会报
+    「Option frames:v ... cannot be applied to input url」并直接退出——这正是
+    前几轮 Windows/macOS artifact 里没有 screenshots 的原因。
+    """
     if IS_WINDOWS:
         return [
             ffmpeg,
@@ -1099,10 +1139,10 @@ def _capture_command(ffmpeg: str, path: Path) -> list[str] | None:
             "error",
             "-f",
             "gdigrab",
-            "-frames:v",
-            "1",
             "-i",
             "desktop",
+            "-frames:v",
+            "1",
             "-y",
             str(path),
         ]
@@ -1114,10 +1154,10 @@ def _capture_command(ffmpeg: str, path: Path) -> list[str] | None:
             "error",
             "-f",
             "avfoundation",
-            "-frames:v",
-            "1",
             "-i",
             "1:none",
+            "-frames:v",
+            "1",
             "-y",
             str(path),
         ]
@@ -1572,24 +1612,11 @@ def send_windows_click(x: int, y: int) -> dict:
 
 
 def _mouse_input(nx: int, ny: int, flags: int):
-    class MOUSEINPUT(ctypes.Structure):
-        _fields_ = [
-            ("dx", ctypes.c_long),
-            ("dy", ctypes.c_long),
-            ("mouseData", ctypes.c_ulong),
-            ("dwFlags", ctypes.c_ulong),
-            ("time", ctypes.c_ulong),
-            ("dwExtraInfo", ctypes.c_void_p),
-        ]
-
-    class INPUT(ctypes.Structure):
-        _fields_ = [("type", ctypes.c_ulong), ("mi", MOUSEINPUT)]
-
-    event = INPUT()
+    event = _INPUT()
     event.type = 0
-    event.mi.dx = nx
-    event.mi.dy = ny
-    event.mi.dwFlags = flags
+    event.u.mi.dx = nx
+    event.u.mi.dy = ny
+    event.u.mi.dwFlags = flags
     return event
 
 
