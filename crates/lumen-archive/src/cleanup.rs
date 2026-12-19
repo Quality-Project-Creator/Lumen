@@ -15,6 +15,10 @@ pub const STAGE_PREFIX: &str = ".lumen-stage-";
 pub const CREATE_PREFIX: &str = ".lumen-create-";
 /// `.tar.xz` 物化文件前缀（放在系统临时目录，不再写压缩包旁边）。
 pub const TARXZ_PREFIX: &str = "lumen-tarxz-";
+/// 「双击文件 → 解压到临时目录并用默认程序打开」的临时目录前缀。
+pub const OPEN_PREFIX: &str = "lumen-open-";
+/// 应用内打开内层压缩包时物化出来的临时文件前缀。
+pub const NESTED_PREFIX: &str = "lumen-nested-";
 /// 残留多久之后才允许清理。
 pub const STALE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -27,7 +31,22 @@ pub fn cleanup_stale_artifacts(dir: &Path) -> usize {
 
 /// 清理系统临时目录里的 `.tar.xz` 物化残留，返回清理数量。
 pub fn cleanup_stale_temp_files() -> usize {
-    cleanup_in(&std::env::temp_dir(), &[TARXZ_PREFIX])
+    cleanup_in(
+        &std::env::temp_dir(),
+        &[TARXZ_PREFIX, OPEN_PREFIX, NESTED_PREFIX],
+    )
+}
+
+/// 为「双击文件 → 用默认程序打开」创建一个临时目录。
+///
+/// 目录留在系统临时目录（不随进程退出删除，否则外部程序可能刚拿到路径就失效），
+/// 由下次启动时的 [`cleanup_stale_temp_files`] 清理超过 24 小时的残留。
+pub fn open_temp_dir() -> std::io::Result<tempfile::TempDir> {
+    let temp = std::env::temp_dir();
+    cleanup_in(&temp, &[OPEN_PREFIX]);
+    tempfile::Builder::new()
+        .prefix(OPEN_PREFIX)
+        .tempdir_in(temp)
 }
 
 /// 打开一个用于「设置修改时间」的句柄，目录与文件都适用。

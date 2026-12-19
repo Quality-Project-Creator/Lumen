@@ -49,8 +49,8 @@ fn create_options_keep_level_and_destination() {
     assert_eq!(options.destination, temp.path().join("素材.zip"));
     assert_eq!(options.sources, vec![source]);
     assert!(
-        options.clean_macos_metadata,
-        "默认「通用分享」应清理辅助文件"
+        !options.clean_macos_metadata,
+        "清理系统隐藏文件默认关闭（报告 §5.4：不再默认勾选 macOS 专属清理）"
     );
 }
 

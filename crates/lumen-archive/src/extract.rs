@@ -10,6 +10,7 @@
 //!
 //! 已知限制：提交阶段如果磁盘在移动一半时写满，已提交的文件不会回滚（回滚日志排到 v0.2）。
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -43,6 +44,11 @@ pub struct ExtractOptions {
     pub overwrite: OverwritePolicy,
     /// `Some` 时只解压这些包内路径（保留相对结构）；选中文件夹会自动包含其下全部后代。
     pub only: Option<Vec<String>>,
+    /// 逐项冲突处理（包内路径 → 策略）。
+    ///
+    /// 「询问」不再是一句红字报错：界面先找出冲突项，让用户逐项选择，
+    /// 再把结果放进这里；为空表示沿用 [`Self::overwrite`]（报告 §3.6）。
+    pub conflict_policies: HashMap<String, OverwritePolicy>,
     pub preserve_timestamps: bool,
     /// 输出总量上限覆盖（`None` 用 [`MAX_TOTAL_OUTPUT`] 与比例上限的较小者）。
     pub max_total_bytes: Option<u64>,
@@ -59,6 +65,7 @@ impl ExtractOptions {
             create_subfolder: false,
             overwrite: OverwritePolicy::Ask,
             only: None,
+            conflict_policies: HashMap::new(),
             preserve_timestamps: true,
             max_total_bytes: None,
             max_entry_bytes: None,
@@ -73,6 +80,12 @@ impl ExtractOptions {
 
     pub fn overwrite(mut self, policy: OverwritePolicy) -> Self {
         self.overwrite = policy;
+        self
+    }
+
+    /// 逐项冲突处理（键为包内路径，`/` 分隔）。
+    pub fn with_conflict_policies(mut self, policies: HashMap<String, OverwritePolicy>) -> Self {
+        self.conflict_policies = policies;
         self
     }
 
@@ -195,8 +208,9 @@ pub fn extract_archive(
         .collect();
 
     // 「询问」策略下先做冲突预检：一次性把冲突数量报给界面，由用户选择
-    // 替换 / 保留两者 / 跳过，避免写一半再停下。
-    if options.overwrite == OverwritePolicy::Ask {
+    // 替换 / 保留两者 / 跳过，避免写一半再停下。若界面已经逐项收集过策略，
+    // 则不再拦截（报告 §3.6）。
+    if options.overwrite == OverwritePolicy::Ask && options.conflict_policies.is_empty() {
         let conflicts = selected
             .iter()
             .filter_map(|entry| sanitize_entry_path(&entry.path).ok())
@@ -521,6 +535,47 @@ impl<W: Write> Write for EntryWriter<'_, W> {
     }
 }
 
+/// 把落盘相对路径转回包内路径（`/` 分隔），用于匹配逐项冲突策略。
+pub fn relative_zip_path(relative: &Path) -> String {
+    let mut out = String::new();
+    for component in relative.components() {
+        if let std::path::Component::Normal(part) = component {
+            if !out.is_empty() {
+                out.push('/');
+            }
+            out.push_str(&part.to_string_lossy());
+        }
+    }
+    out
+}
+
+/// 找出「按当前参数会与目标位置同名」的条目（包内路径）。
+///
+/// 界面用它实现「询问」的逐项选择；这里只读 `exists()`，不写任何东西。
+pub fn find_conflicts(archive: &Archive, options: &ExtractOptions) -> Vec<String> {
+    let Ok(destination) = resolve_destination(archive.path(), options) else {
+        return Vec::new();
+    };
+    archive
+        .entries()
+        .iter()
+        .filter(|entry| match &options.only {
+            None => true,
+            Some(only) => only
+                .iter()
+                .any(|path| path == &entry.path || is_descendant(&entry.path, path)),
+        })
+        .filter(|entry| matches!(entry.kind, EntryKind::File | EntryKind::Directory))
+        .filter_map(|entry| {
+            let relative = sanitize_entry_path(&entry.path).ok()?;
+            destination
+                .join(relative)
+                .exists()
+                .then(|| entry.path.clone())
+        })
+        .collect()
+}
+
 /// 把暂存区内容提交到最终位置。
 fn commit_staging(
     staging: &Path,
@@ -559,7 +614,13 @@ fn commit_staging(
         let target = destination_root.join(&relative);
 
         if target.exists() {
-            match options.overwrite {
+            // 逐项策略优先（「询问」收集到的选择），否则用整体策略（报告 §3.6）。
+            let policy = options
+                .conflict_policies
+                .get(&relative_zip_path(&relative))
+                .copied()
+                .unwrap_or(options.overwrite);
+            match policy {
                 OverwritePolicy::Skip => {
                     // `written` 在暂存阶段已 +1；被跳过时回退，保证「已解压 N 个」准确。
                     outcome.written = outcome.written.saturating_sub(1);

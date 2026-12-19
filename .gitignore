@@ -8,3 +8,8 @@ Thumbs.db
 /.vscode
 *.log
 /dist
+
+# GUI E2E 产物（报告 / 录像 / 截图 / 样本）
+/artifacts
+__pycache__/
+*.pyc

@@ -16,11 +16,13 @@ mod formats;
 mod paths;
 
 pub use archive::{Archive, ArchiveInfo, OpenOptions, MAX_ENTRY_DEPTH, MAX_OPEN_ENTRIES};
-pub use cleanup::{cleanup_stale_artifacts, cleanup_stale_temp_files, open_for_times, STALE_AGE};
+pub use cleanup::{
+    cleanup_stale_artifacts, cleanup_stale_temp_files, open_for_times, open_temp_dir, STALE_AGE,
+};
 pub use create::{create_zip, CreateOutcome, CreateZipOptions};
 pub use extract::{
-    extract_archive, resolve_destination, ExtractOptions, ExtractOutcome, FailedEntry,
-    MAX_ENTRY_OUTPUT, MAX_OUTPUT_RATIO, MAX_TOTAL_OUTPUT,
+    extract_archive, find_conflicts, relative_zip_path, resolve_destination, ExtractOptions,
+    ExtractOutcome, FailedEntry, MAX_ENTRY_OUTPUT, MAX_OUTPUT_RATIO, MAX_TOTAL_OUTPUT,
 };
 
 use std::sync::atomic::{AtomicBool, Ordering};

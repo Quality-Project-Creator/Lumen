@@ -4,7 +4,7 @@
 //! 成员名由文件名去掉压缩后缀得到（例如 `report.csv.gz` → `report.csv`）。
 
 use std::fs::File;
-use std::io::{BufReader, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use bzip2::read::BzDecoder;
@@ -16,16 +16,35 @@ use super::{io_error, normalize_entry_path};
 
 pub(crate) fn list(path: &Path, format: ArchiveFormat) -> Vec<EntryMeta> {
     let name = normalize_entry_path(&format.stream_member_name(path));
+    // GZ 的尾部 4 字节是原始大小的低 32 位（ISIZE），能直接给出准确值；
+    // BZ2 / XZ 头部不声明解压后大小，标记为 0 由界面显示「—」，不再假装是 0 B（报告 §4.2）。
+    let size = match format {
+        ArchiveFormat::Gzip => gzip_member_size(path).unwrap_or(0),
+        _ => 0,
+    };
     vec![EntryMeta {
         path: name,
         kind: EntryKind::File,
-        // 单文件流的原始大小在头部不一定可靠，v0.1 先给 0（界面显示「—」）。
-        size: 0,
+        size,
         compressed_size: std::fs::metadata(path).ok().map(|meta| meta.len()),
         modified_unix: None,
         encrypted: false,
         crc32: None,
     }]
+}
+
+/// 读取 GZ 尾部 ISIZE（解压后大小的低 32 位）。
+fn gzip_member_size(path: &Path) -> Option<u64> {
+    let len = std::fs::metadata(path).ok()?.len();
+    // 头部最少 10 字节 + 尾部 8 字节；太小的文件直接放弃。
+    if len < 18 {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    file.seek(SeekFrom::End(-4)).ok()?;
+    let mut buf = [0u8; 4];
+    file.read_exact(&mut buf).ok()?;
+    Some(u64::from(u32::from_le_bytes(buf)))
 }
 
 pub(crate) fn read<W: Write>(path: &Path, format: ArchiveFormat, writer: &mut W) -> Result<u64> {

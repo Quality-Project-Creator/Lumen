@@ -373,8 +373,8 @@ fn preset_drives_level_and_metadata_cleaning() {
     let archive = Archive::open(&zip_path).expect("open");
     assert!(archive.entry("资料/说明.txt").is_some());
     assert!(
-        archive.entry("资料/.DS_Store").is_none(),
-        "通用分享预设应清理 macOS 辅助文件"
+        archive.entry("资料/.DS_Store").is_some(),
+        "所有用途预设默认不清理系统隐藏文件（报告 §5.4）"
     );
 
     let keep_all = temp.path().join("smallest.zip");

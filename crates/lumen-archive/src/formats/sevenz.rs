@@ -58,7 +58,9 @@ pub(crate) fn open(path: &Path, password: Option<&str>) -> Result<(SevenZBackend
             } else {
                 None
             },
-            encrypted: false,
+            // 内容加密的条目要在解压时再给一次密码（报告 §3.4）；
+            // 头部加密时这里同样能判定，因为打开时头部已经用密码解出来了。
+            encrypted: reader.archive().is_file_encrypted(position),
             crc32: file.has_crc.then_some(file.crc as u32),
         });
     }

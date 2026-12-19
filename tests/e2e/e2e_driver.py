@@ -1,0 +1,884 @@
+#!/usr/bin/env python3
+"""跨平台 GUI 驱动：窗口定位、真实系统键鼠（SendInput / XTest / CGEvent）、录屏与截图。
+
+约束（对应任务要求）：
+- 只发送**真实系统输入事件**，不调用 Lumen 的命令行接口；CLI 仅作为期望值 oracle。
+- 坐标一律以窗口左上角为基准换算，不写死屏幕绝对坐标。
+- 所有等待都是轮询 + 超时，失败时保留截图与窗口标题。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import platform
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+IS_WINDOWS = sys.platform.startswith("win")
+IS_MACOS = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
+
+@dataclass
+class Window:
+    handle: object
+    title: str
+    x: int
+    y: int
+    width: int
+    height: int
+
+    def point(self, dx: float, dy: float) -> tuple[int, int]:
+        """窗口内相对坐标 → 屏幕坐标。"""
+        return int(self.x + dx), int(self.y + dy)
+
+
+def wait_until(predicate, timeout: float = 20.0, interval: float = 0.2, description: str = ""):
+    """轮询等待；超时抛 TimeoutError（不吞异常）。"""
+    deadline = time.time() + timeout
+    last_error = None
+    while time.time() < deadline:
+        try:
+            value = predicate()
+            if value:
+                return value
+        except Exception as error:  # noqa: BLE001 - 轮询期间允许暂时失败
+            last_error = error
+        time.sleep(interval)
+    suffix = f"（最后错误：{last_error}）" if last_error else ""
+    raise TimeoutError(f"等待超时：{description or '条件未满足'}{suffix}")
+
+
+# ---------------------------------------------------------------------------
+# 窗口定位
+# ---------------------------------------------------------------------------
+
+
+def find_window(timeout: float = 30.0) -> Window:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        window = _find_window_once()
+        if window:
+            return window
+        time.sleep(0.25)
+    raise TimeoutError("找不到 Lumen 主窗口（标题应为 Lumen）")
+
+
+def find_window_now() -> Window | None:
+    """查一次当前窗口（给需要实时几何的用例用）。"""
+    return _find_window_once()
+
+
+def _find_window_once() -> Window | None:
+    if IS_WINDOWS:
+        return _find_window_windows()
+    if IS_MACOS:
+        return _find_window_macos()
+    return _find_window_linux()
+
+
+def _find_window_windows() -> Window | None:
+    user32 = ctypes.windll.user32
+    found: list[Window] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def callback(hwnd, _lparam):  # type: ignore[no-untyped-def]
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buffer, length + 1)
+        title = buffer.value
+        if "Lumen" not in title:
+            return True
+        rect = ctypes.wintypes.RECT() if hasattr(ctypes, "wintypes") else _RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        width = rect.right - rect.left
+        height = rect.bottom - rect.top
+        if width > 200 and height > 200:
+            found.append(Window(hwnd, title, rect.left, rect.top, width, height))
+        return True
+
+    user32.EnumWindows(callback, 0)
+    return found[0] if found else None
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+def _find_window_linux() -> Window | None:
+    xdotool = shutil.which("xdotool")
+    if not xdotool:
+        raise RuntimeError("缺少 xdotool：请安装 xdotool（CI 的 ubuntu job 已安装）")
+    result = subprocess.run(
+        [xdotool, "search", "--onlyvisible", "--name", "^Lumen"],
+        capture_output=True,
+        text=True,
+    )
+    ids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    for window_id in reversed(ids):
+        geometry = subprocess.run(
+            [xdotool, "getwindowgeometry", "--shell", window_id],
+            capture_output=True,
+            text=True,
+        )
+        values = {}
+        for line in geometry.stdout.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip()
+        if not {"X", "Y", "WIDTH", "HEIGHT"} <= values.keys():
+            continue
+        width, height = int(values["WIDTH"]), int(values["HEIGHT"])
+        if width > 200 and height > 200:
+            title = subprocess.run(
+                [xdotool, "getwindowname", window_id], capture_output=True, text=True
+            ).stdout.strip()
+            # `xdotool getwindowgeometry` 的 Y 带窗口装饰偏移（openbox 下差 24px），
+            # 一律用 XTranslateCoordinates 取真正的客户区原点，坐标才能和窗口内布局对齐。
+            origin = _x11_client_origin(window_id) or (int(values["X"]), int(values["Y"]))
+            return Window(window_id, title or "Lumen", origin[0], origin[1], width, height)
+    return None
+
+
+def _x11_client_origin(window_id: str) -> tuple[int, int] | None:
+    try:
+        x11 = ctypes.cdll.LoadLibrary("libX11.so.6")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        display = x11.XOpenDisplay(None)
+        if not display:
+            return None
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        root = x11.XDefaultRootWindow(display)
+        x11.XTranslateCoordinates.restype = ctypes.c_int
+        x11.XTranslateCoordinates.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_ulong),
+        ]
+        x = ctypes.c_int()
+        y = ctypes.c_int()
+        child = ctypes.c_ulong()
+        ok = x11.XTranslateCoordinates(
+            display,
+            int(window_id),
+            root,
+            0,
+            0,
+            ctypes.byref(x),
+            ctypes.byref(y),
+            ctypes.byref(child),
+        )
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XCloseDisplay(display)
+        return (x.value, y.value) if ok else None
+    except Exception:  # noqa: BLE001 - 取不到就退回 xdotool 的坐标
+        return None
+
+
+def _find_window_macos() -> Window | None:
+    try:
+        import Quartz  # type: ignore
+    except ImportError as error:
+        raise RuntimeError(f"缺少 pyobjc Quartz：{error}") from error
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+        Quartz.kCGNullWindowID,
+    )
+    for info in windows or []:
+        owner = str(info.get("kCGWindowOwnerName", ""))
+        title = str(info.get("kCGWindowName", "") or "")
+        if owner.lower() != "lumen" and "Lumen" not in title:
+            continue
+        bounds = info.get("kCGWindowBounds", {})
+        width = int(bounds.get("Width", 0))
+        height = int(bounds.get("Height", 0))
+        if width > 200 and height > 200:
+            return Window(
+                info.get("kCGWindowNumber"),
+                title or owner,
+                int(bounds.get("X", 0)),
+                int(bounds.get("Y", 0)),
+                width,
+                height,
+            )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 真实输入
+# ---------------------------------------------------------------------------
+
+
+class Input:
+    def __init__(self) -> None:
+        if IS_WINDOWS:
+            self.user32 = ctypes.windll.user32
+            self._extra = (ctypes.c_ulong * 2)()
+        elif IS_MACOS:
+            import Quartz  # type: ignore
+
+            self.quartz = Quartz
+            self._keycodes = _mac_keycodes()
+        else:
+            self.x11 = ctypes.cdll.LoadLibrary("libX11.so.6")
+            self.xtst = ctypes.cdll.LoadLibrary("libXtst.so.6")
+            self.x11.XOpenDisplay.restype = ctypes.c_void_p
+            self.display = self.x11.XOpenDisplay(None)
+            if not self.display:
+                raise RuntimeError("XOpenDisplay 失败：请确认 DISPLAY 指向 Xvfb")
+            self.xtst.XTestFakeMotionEvent.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_ulong,
+            ]
+            self.xtst.XTestFakeButtonEvent.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_uint,
+                ctypes.c_bool,
+                ctypes.c_ulong,
+            ]
+            self.xtst.XTestFakeKeyEvent.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_uint,
+                ctypes.c_bool,
+                ctypes.c_ulong,
+            ]
+            self.x11.XFlush.argtypes = [ctypes.c_void_p]
+            self.x11.XStringToKeysym.restype = ctypes.c_ulong
+            self.x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+            self.x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+            self.x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            self._keysym = self.x11.XStringToKeysym
+            self._keycode = self.x11.XKeysymToKeycode
+
+    # -- 基础动作 ---------------------------------------------------------
+    def move(self, x: int, y: int) -> None:
+        if IS_WINDOWS:
+            self._windows_mouse(x, y, 0, 0)
+        elif IS_MACOS:
+            event = self.quartz.CGEventCreateMouseEvent(
+                None, self.quartz.kCGEventMouseMoved, (x, y), 0
+            )
+            self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
+        else:
+            self.xtst.XTestFakeMotionEvent(self.display, -1, x, y, 0)
+            self.x11.XFlush(self.display)
+
+    def click(self, x: int, y: int, count: int = 1, button: int = 1) -> None:
+        if IS_WINDOWS:
+            for index in range(count):
+                self._windows_mouse(x, y, 0x0002, button, clicks=index + 1)
+                self._windows_mouse(x, y, 0x0004, button, clicks=index + 1)
+                time.sleep(0.05)
+            return
+        if IS_MACOS:
+            for index in range(count):
+                down = self.quartz.CGEventCreateMouseEvent(
+                    None, self.quartz.kCGEventLeftMouseDown, (x, y), button - 1
+                )
+                up = self.quartz.CGEventCreateMouseEvent(
+                    None, self.quartz.kCGEventLeftMouseUp, (x, y), button - 1
+                )
+                self.quartz.CGEventSetIntegerValueField(
+                    down, self.quartz.kCGMouseEventClickState, index + 1
+                )
+                self.quartz.CGEventSetIntegerValueField(
+                    up, self.quartz.kCGMouseEventClickState, index + 1
+                )
+                self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, down)
+                self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, up)
+                time.sleep(0.05)
+            return
+        self.move(x, y)
+        code = 1 if button == 1 else 3
+        for _ in range(count):
+            self.xtst.XTestFakeButtonEvent(self.display, code, True, 0)
+            self.xtst.XTestFakeButtonEvent(self.display, code, False, 0)
+            self.x11.XFlush(self.display)
+            time.sleep(0.05)
+
+    def drag(self, x1: int, y1: int, x2: int, y2: int, steps: int = 12) -> None:
+        self.move(x1, y1)
+        time.sleep(0.1)
+        if IS_WINDOWS:
+            self._windows_mouse(x1, y1, 0x0002, 1)
+        elif IS_MACOS:
+            down = self.quartz.CGEventCreateMouseEvent(
+                None, self.quartz.kCGEventLeftMouseDown, (x1, y1), 0
+            )
+            self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, down)
+        else:
+            self.xtst.XTestFakeButtonEvent(self.display, 1, True, 0)
+            self.x11.XFlush(self.display)
+        for step in range(1, steps + 1):
+            x = int(x1 + (x2 - x1) * step / steps)
+            y = int(y1 + (y2 - y1) * step / steps)
+            self.move(x, y)
+            time.sleep(0.02)
+        if IS_WINDOWS:
+            self._windows_mouse(x2, y2, 0x0004, 1)
+        elif IS_MACOS:
+            up = self.quartz.CGEventCreateMouseEvent(
+                None, self.quartz.kCGEventLeftMouseUp, (x2, y2), 0
+            )
+            self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, up)
+        else:
+            self.xtst.XTestFakeButtonEvent(self.display, 1, False, 0)
+            self.x11.XFlush(self.display)
+
+    def scroll(self, x: int, y: int, clicks: int) -> None:
+        """正数向下滚动。"""
+        if IS_WINDOWS:
+            self._windows_mouse(x, y, 0x0800, 0, wheel=clicks * 120)
+            return
+        if IS_MACOS:
+            event = self.quartz.CGEventCreateScrollWheelEvent(
+                None, self.quartz.kCGScrollEventUnitLine, 1, -clicks
+            )
+            self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
+            return
+        self.move(x, y)
+        code = 5 if clicks > 0 else 4
+        for _ in range(abs(clicks)):
+            self.xtst.XTestFakeButtonEvent(self.display, code, True, 0)
+            self.xtst.XTestFakeButtonEvent(self.display, code, False, 0)
+            self.x11.XFlush(self.display)
+            time.sleep(0.02)
+
+    # -- 键盘 -------------------------------------------------------------
+    def hotkey(self, spec: str, delay: float = 0.06) -> None:
+        """`ctrl+shift+1` / `alt+3` / `ctrl+a` 这样的组合键。"""
+        parts = [part.strip().lower() for part in spec.split("+") if part.strip()]
+        if not parts:
+            return
+        key = parts[-1]
+        modifiers = parts[:-1]
+        if IS_WINDOWS:
+            for modifier in modifiers:
+                self._windows_key(_windows_vk(modifier), True)
+            self._windows_key(_windows_vk(key), True)
+            self._windows_key(_windows_vk(key), False)
+            for modifier in reversed(modifiers):
+                self._windows_key(_windows_vk(modifier), False)
+            return
+        if IS_MACOS:
+            flags = 0
+            for modifier in modifiers:
+                flags |= {
+                    "cmd": self.quartz.kCGEventFlagMaskCommand,
+                    "ctrl": self.quartz.kCGEventFlagMaskControl,
+                    "alt": self.quartz.kCGEventFlagMaskAlternate,
+                    "shift": self.quartz.kCGEventFlagMaskShift,
+                }[modifier]
+            code = self._keycodes[key]
+            for is_down in (True, False):
+                event = self.quartz.CGEventCreateKeyboardEvent(None, code, is_down)
+                self.quartz.CGEventSetFlags(event, flags)
+                self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
+                time.sleep(delay)
+            return
+        keysym = {
+            "ctrl": "Control_L",
+            "shift": "Shift_L",
+            "alt": "Alt_L",
+            "cmd": "Super_L",
+        }
+        pressed = []
+        for modifier in modifiers:
+            code = self._keycode(self.display, self._keysym(keysym[modifier].encode()))
+            self.xtst.XTestFakeKeyEvent(self.display, code, True, 0)
+            pressed.append(code)
+        # X11 的 keysym 名称是 "Return" / "BackSpace" 这类，直接用 "enter" 会得到 NoSymbol，
+        # 事件到应用里变成 `nosymbol`，回车就失效了。
+        name = keysym.get(key, _x11_key_name(key))
+        code = self._keycode(self.display, self._keysym(name.encode()))
+        if code == 0:
+            raise RuntimeError(f"X11 找不到按键 {key}（keysym 名称 {name}）")
+        self.xtst.XTestFakeKeyEvent(self.display, code, True, 0)
+        self.x11.XFlush(self.display)
+        time.sleep(delay)
+        self.xtst.XTestFakeKeyEvent(self.display, code, False, 0)
+        for code in reversed(pressed):
+            self.xtst.XTestFakeKeyEvent(self.display, code, False, 0)
+        self.x11.XFlush(self.display)
+        time.sleep(delay)
+
+    def type_text(self, text: str) -> None:
+        """逐字符输入（支持中文/emoji）。"""
+        if IS_WINDOWS:
+            for char in text:
+                for is_down in (True, False):
+                    self._windows_unicode_key(char, is_down)
+                time.sleep(0.01)
+            return
+        if IS_MACOS:
+            for char in text:
+                for is_down in (True, False):
+                    event = self.quartz.CGEventCreateKeyboardEvent(None, 0, is_down)
+                    self.quartz.CGEventKeyboardSetUnicodeString(event, len(char), char)
+                    self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
+                time.sleep(0.01)
+            return
+        xdotool = shutil.which("xdotool")
+        if xdotool:
+            subprocess.run(
+                [xdotool, "type", "--clearmodifiers", "--delay", "12", "--", text],
+                check=True,
+            )
+        else:
+            raise RuntimeError("Linux 上输入文本需要 xdotool")
+
+    def key(self, name: str) -> None:
+        self.hotkey(name)
+
+    # -- 平台实现细节 -----------------------------------------------------
+    def _windows_mouse(
+        self, x: int, y: int, flags: int, button: int, clicks: int = 1, wheel: int = 0
+    ) -> None:
+        user32 = self.user32
+        width = user32.GetSystemMetrics(78) or 1920
+        height = user32.GetSystemMetrics(79) or 1080
+        normalized_x = int(x * 65535 / max(width - 1, 1))
+        normalized_y = int(y * 65535 / max(height - 1, 1))
+        if flags in (0x0002, 0x0004):
+            flags |= 0x8000 | 0x0001
+        if flags == 0x0800:
+            flags |= 0x8000 | 0x0001
+        if flags == 0:
+            flags = 0x0001 | 0x8000
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", ctypes.c_long),
+                ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_ulong),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.c_void_p),
+            ]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_ulong), ("mi", MOUSEINPUT)]
+
+        event = INPUT()
+        event.type = 0
+        event.mi.dx = normalized_x
+        event.mi.dy = normalized_y
+        event.mi.mouseData = wheel if wheel else (0x0010 if button == 2 else 0)
+        event.mi.dwFlags = flags
+        user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
+
+    def _windows_key(self, vk: int, is_down: bool) -> None:
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", ctypes.c_ushort),
+                ("wScan", ctypes.c_ushort),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.c_void_p),
+            ]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_ulong), ("ki", KEYBDINPUT)]
+
+        event = INPUT()
+        event.type = 1
+        event.ki.wVk = vk
+        event.ki.wScan = 0
+        event.ki.dwFlags = 0 if is_down else 0x0002
+        self.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
+
+    def _windows_unicode_key(self, char: str, is_down: bool) -> None:
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", ctypes.c_ushort),
+                ("wScan", ctypes.c_ushort),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.c_void_p),
+            ]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_ulong), ("ki", KEYBDINPUT)]
+
+        event = INPUT()
+        event.type = 1
+        event.ki.wVk = 0
+        event.ki.wScan = ord(char)
+        event.ki.dwFlags = 0x0004 | (0 if is_down else 0x0002)
+        self.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
+
+
+def _x11_key_name(key: str) -> str:
+    """把按键名换成 X11 keysym 名称（`enter` → `Return` 等）。"""
+    return {
+        "enter": "Return",
+        "return": "Return",
+        "escape": "Escape",
+        "esc": "Escape",
+        "tab": "Tab",
+        "space": "space",
+        "backspace": "BackSpace",
+        "delete": "Delete",
+        "insert": "Insert",
+        "left": "Left",
+        "right": "Right",
+        "up": "Up",
+        "down": "Down",
+        "home": "Home",
+        "end": "End",
+        "pageup": "Prior",
+        "pagedown": "Next",
+        "f5": "F5",
+    }.get(key, key)
+
+
+def _windows_vk(key: str) -> int:
+    mapping = {
+        "ctrl": 0x11,
+        "shift": 0x10,
+        "alt": 0x12,
+        "cmd": 0x5B,
+        "enter": 0x0D,
+        "return": 0x0D,
+        "tab": 0x09,
+        "escape": 0x1B,
+        "esc": 0x1B,
+        "space": 0x20,
+        "backspace": 0x08,
+        "delete": 0x2E,
+        "left": 0x25,
+        "up": 0x26,
+        "right": 0x27,
+        "down": 0x28,
+        "home": 0x24,
+        "end": 0x23,
+        "f5": 0x74,
+    }
+    if key in mapping:
+        return mapping[key]
+    if len(key) == 1:
+        scan = ctypes.windll.user32.VkKeyScanW(ord(key))
+        return scan & 0xFF
+    raise KeyError(f"未知按键：{key}")
+
+
+def _mac_keycodes() -> dict[str, int]:
+    return {
+        "a": 0,
+        "s": 1,
+        "d": 2,
+        "f": 3,
+        "h": 4,
+        "g": 5,
+        "z": 6,
+        "x": 7,
+        "c": 8,
+        "v": 9,
+        "b": 11,
+        "q": 12,
+        "w": 13,
+        "e": 14,
+        "r": 15,
+        "y": 16,
+        "t": 17,
+        "1": 18,
+        "2": 19,
+        "3": 20,
+        "4": 21,
+        "6": 22,
+        "5": 23,
+        "9": 25,
+        "7": 26,
+        "8": 28,
+        "0": 29,
+        "o": 31,
+        "u": 32,
+        "i": 34,
+        "p": 35,
+        "enter": 36,
+        "return": 36,
+        "l": 37,
+        "j": 38,
+        "k": 40,
+        "n": 45,
+        "m": 46,
+        "tab": 48,
+        "space": 49,
+        "backspace": 51,
+        "escape": 53,
+        "esc": 53,
+        "left": 123,
+        "right": 124,
+        "down": 125,
+        "up": 126,
+        "home": 115,
+        "end": 119,
+        "delete": 117,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 截图 / 录屏
+# ---------------------------------------------------------------------------
+
+
+def screen_size() -> tuple[int, int]:
+    override = os.environ.get("E2E_SCREEN")
+    if override and "x" in override:
+        width, height = override.lower().split("x", 1)
+        return int(width), int(height)
+    if IS_WINDOWS:
+        user32 = ctypes.windll.user32
+        return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    if IS_MACOS:
+        try:
+            import Quartz  # type: ignore
+
+            main = Quartz.CGMainDisplayID()
+            return Quartz.CGDisplayPixelsWide(main), Quartz.CGDisplayPixelsHigh(main)
+        except Exception:  # noqa: BLE001
+            return 1920, 1080
+    result = subprocess.run(["xrandr", "--current"], capture_output=True, text=True)
+    for line in result.stdout.splitlines():
+        if " connected" in line and "x" in line:
+            # 形如 `1600x1000+0+0` 或 `1920x1080+0+0`，先砍掉偏移再拆宽高。
+            part = line.split()[2].split("+", 1)[0].rstrip("*")
+            if "x" in part:
+                width, height = part.split("x")[:2]
+                try:
+                    return int(width), int(height)
+                except ValueError:
+                    continue
+    return 1920, 1080
+
+
+class Screenshot:
+    def __init__(self, out_dir: Path) -> None:
+        self.out_dir = out_dir
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+
+    def capture(self, name: str) -> Path | None:
+        path = self.out_dir / f"{name}.png"
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg:
+            command = _capture_command(ffmpeg, path)
+            if command:
+                result = subprocess.run(command, capture_output=True, text=True)
+                if result.returncode == 0 and path.exists() and path.stat().st_size > 0:
+                    return path
+        # 兜底：PyAutoGUI（其底层同样是系统截图 API），再退到 Pillow。
+        try:
+            import pyautogui  # type: ignore
+
+            image = pyautogui.screenshot()
+            image.save(path)
+            return path
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from PIL import ImageGrab  # type: ignore
+
+            image = ImageGrab.grab()
+            image.save(path)
+            return path
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def _capture_command(ffmpeg: str, path: Path) -> list[str] | None:
+    if IS_WINDOWS:
+        return [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "gdigrab",
+            "-frames:v",
+            "1",
+            "-i",
+            "desktop",
+            "-y",
+            str(path),
+        ]
+    if IS_MACOS:
+        return [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "avfoundation",
+            "-frames:v",
+            "1",
+            "-i",
+            "1:none",
+            "-y",
+            str(path),
+        ]
+    width, height = screen_size()
+    return [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "x11grab",
+        "-video_size",
+        f"{width}x{height}",
+        "-i",
+        os.environ.get("DISPLAY", ":99"),
+        "-frames:v",
+        "1",
+        "-y",
+        str(path),
+    ]
+
+
+class Recorder:
+    """全程录屏：gdigrab / x11grab / avfoundation。"""
+
+    def __init__(self, out_dir: Path, name: str) -> None:
+        self.out_dir = out_dir
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.path = self.out_dir / f"{name}.mp4"
+        self.process: subprocess.Popen | None = None
+        self.error: str | None = None
+
+    def start(self) -> None:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.error = "缺少 ffmpeg，无法录像"
+            return
+        if IS_WINDOWS:
+            args = [
+                "-f",
+                "gdigrab",
+                "-framerate",
+                "15",
+                "-i",
+                "desktop",
+            ]
+        elif IS_MACOS:
+            args = ["-f", "avfoundation", "-framerate", "15", "-capture_cursor", "1", "-i", "1:none"]
+        else:
+            width, height = screen_size()
+            args = [
+                "-f",
+                "x11grab",
+                "-framerate",
+                "15",
+                "-video_size",
+                f"{width}x{height}",
+                "-i",
+                os.environ.get("DISPLAY", ":99"),
+            ]
+        command = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            *args,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(self.path),
+        ]
+        try:
+            self.process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            time.sleep(1.0)
+        except Exception as error:  # noqa: BLE001
+            self.error = f"录像启动失败：{error}"
+            self.process = None
+
+    def stop(self) -> str | None:
+        if not self.process:
+            return self.error
+        try:
+            self.process.send_signal(signal.SIGINT)
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
+        except Exception as error:  # noqa: BLE001
+            self.error = f"录像停止失败：{error}"
+        if self.path.exists() and self.path.stat().st_size > 0:
+            return None
+        return self.error or "录像文件为空（可能缺少屏幕录制权限）"
+
+
+# ---------------------------------------------------------------------------
+# 权限探测（macOS TCC / Linux 显示）
+# ---------------------------------------------------------------------------
+
+
+def permission_report() -> dict:
+    report: dict = {"platform": platform.platform()}
+    if IS_MACOS:
+        try:
+            import ApplicationServices  # type: ignore
+            import Quartz  # type: ignore
+
+            report["accessibility"] = bool(ApplicationServices.AXIsProcessTrusted())
+            if hasattr(Quartz, "CGPreflightScreenCaptureAccess"):
+                report["screen_recording"] = bool(Quartz.CGPreflightScreenCaptureAccess())
+            else:
+                report["screen_recording"] = None
+        except Exception as error:  # noqa: BLE001
+            report["error"] = f"无法探测 TCC 权限：{error}"
+            report["accessibility"] = False
+            report["screen_recording"] = False
+    if IS_LINUX:
+        report["display"] = os.environ.get("DISPLAY")
+        report["xdotool"] = bool(shutil.which("xdotool"))
+        report["ffmpeg"] = bool(shutil.which("ffmpeg"))
+    if IS_WINDOWS:
+        report["ffmpeg"] = bool(shutil.which("ffmpeg"))
+    return report
+
+
+def window_summary(window: Window | None) -> dict:
+    if not window:
+        return {"found": False, "title": None}
+    return {
+        "found": True,
+        "title": window.title,
+        "x": window.x,
+        "y": window.y,
+        "width": window.width,
+        "height": window.height,
+    }

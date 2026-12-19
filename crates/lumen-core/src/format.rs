@@ -92,6 +92,31 @@ impl ArchiveFormat {
         matches!(self, Self::TarGz | Self::TarBz2 | Self::TarXz)
     }
 
+    /// 是否是「只有一个成员」的压缩流（GZ / BZ2 / XZ）。
+    ///
+    /// 这类格式的头部不一定声明解压后大小，界面对未知大小显示「—」而不是 0 B。
+    pub const fn is_single_stream(self) -> bool {
+        matches!(self, Self::Gzip | Self::Bzip2 | Self::Xz)
+    }
+
+    /// 简短格式名（错误文案用，避免把所有格式都说成 ZIP）。
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Zip => "ZIP",
+            Self::SevenZ => "7Z",
+            Self::Tar => "TAR",
+            Self::TarGz => "TAR.GZ",
+            Self::TarBz2 => "TAR.BZ2",
+            Self::TarXz => "TAR.XZ",
+            Self::Gzip => "GZ",
+            Self::Bzip2 => "BZ2",
+            Self::Xz => "XZ",
+            Self::Rar => "RAR",
+            Self::Iso => "ISO",
+            Self::Unknown => "未知",
+        }
+    }
+
     /// 单文件压缩流的内部成员显示名（去掉压缩后缀）。
     pub fn stream_member_name(self, path: &Path) -> String {
         let file_name = path

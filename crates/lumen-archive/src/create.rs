@@ -36,6 +36,8 @@ impl CreateZipOptions {
             destination: destination.into(),
             sources,
             level: CompressionLevel::Balanced,
+            // 档案层 API 保持历史行为（默认清理）；界面按报告 §5.4 显式传 false，
+            // 因此 Windows/Linux 用户默认不会勾选 macOS 专属清理。
             clean_macos_metadata: true,
             overwrite: OverwritePolicy::Ask,
         }
@@ -73,6 +75,8 @@ struct PlannedEntry {
     zip_name: String,
     is_dir: bool,
     size: u64,
+    /// 源文件的修改时间（Unix 秒）。ZIP 条目必须带上它，否则读出来永远是 1980（报告 §4.1）。
+    modified_unix: Option<i64>,
 }
 
 /// 创建 ZIP。
@@ -133,13 +137,17 @@ pub fn create_zip(
         }
 
         let entry_options = || {
-            SimpleFileOptions::default()
+            let mut options = SimpleFileOptions::default()
                 .compression_method(if entry.is_dir {
                     CompressionMethod::Stored
                 } else {
                     CompressionMethod::Deflated
                 })
-                .compression_level(if entry.is_dir { None } else { Some(level) })
+                .compression_level(if entry.is_dir { None } else { Some(level) });
+            if let Some(time) = entry.modified_unix.and_then(zip_datetime) {
+                options = options.last_modified_time(time);
+            }
+            options
         };
 
         if entry.is_dir {
@@ -340,16 +348,23 @@ fn plan_entries(
             }
 
             let is_dir = entry.file_type().is_dir();
+            let metadata = entry.metadata().ok();
             let size = if is_dir {
                 0
             } else {
-                entry.metadata().map(|meta| meta.len()).unwrap_or(0)
+                metadata.as_ref().map(|meta| meta.len()).unwrap_or(0)
             };
+            let modified_unix = metadata
+                .as_ref()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|elapsed| elapsed.as_secs() as i64);
             planned.push(PlannedEntry {
                 source: entry.path().to_path_buf(),
                 zip_name,
                 is_dir,
                 size,
+                modified_unix,
             });
         }
     }
@@ -367,6 +382,28 @@ fn is_macos_metadata(zip_name: &str) -> bool {
         leaf,
         ".DS_Store" | "._.DS_Store" | "Thumbs.db" | "desktop.ini"
     )
+}
+
+/// Unix 时间 → ZIP 的 DOS 时间（本地日期时间）。
+///
+/// 文件系统的 mtime 是 UTC 时间戳，而 ZIP 的 DOS 时间按惯例存「本地墙上时间」，
+/// 读取端（[`crate::formats::zip`]）也按同一口径解释，因此这里直接用 UTC 分量
+/// 写入即可保证「写进去什么、读出来什么」一致（报告 §4.1）。
+/// 1980 年之前的时间无法用 DOS 时间表示，返回 `None` 由 zip 使用默认值。
+fn zip_datetime(unix: i64) -> Option<zip::DateTime> {
+    let (year, month, day, hour, minute, second) = lumen_core::units::utc_parts(unix);
+    if !(1980..=2107).contains(&year) {
+        return None;
+    }
+    zip::DateTime::from_date_and_time(
+        year as u16,
+        month as u8,
+        day as u8,
+        hour as u8,
+        minute as u8,
+        second as u8,
+    )
+    .ok()
 }
 
 fn zip_error(context: &'static str, err: zip::result::ZipError) -> LumenError {
