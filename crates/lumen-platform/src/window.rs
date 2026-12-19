@@ -72,15 +72,17 @@ pub fn toggle_maximize() -> bool {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code)] // 仅此处调用 Win32：自绘标题栏需要 WM_NCLBUTTONDOWN 把拖拽交回系统
+#[allow(unsafe_code)] // 仅此处调用 Win32：自绘标题栏需要自己实现窗口移动/缩放
 mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, IsZoomed, SendMessageW,
-        ShowWindowAsync, SW_MAXIMIZE, SW_RESTORE, WM_NCLBUTTONDOWN,
+        EnumWindows, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+        IsZoomed, SetWindowPos, ShowWindowAsync, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+        SW_MAXIMIZE, SW_RESTORE,
     };
 
     pub const HTCAPTION: isize = 2;
@@ -93,35 +95,179 @@ mod imp {
     pub const HTBOTTOMLEFT: isize = 16;
     pub const HTBOTTOMRIGHT: isize = 17;
 
-    /// 是否已经在系统的移动/缩放模态循环里。
-    ///
-    /// `WM_NCLBUTTONDOWN` 会进入模态循环并**同步**泵消息，期间嵌套分发回来的
-    /// 鼠标按下会再次调用这里。双层模态循环互相等待鼠标抬起时谁都退不出来，
-    /// 主线程就永远回不到正常消息循环（第五轮 Windows 双击标题栏后整轮卡死）。
-    static IN_MODAL_LOOP: AtomicBool = AtomicBool::new(false);
+    /// 窗口最小尺寸（与 `lumen-app` 的 `window_min_size` 保持一致）。
+    const MIN_WIDTH: i32 = 820;
+    const MIN_HEIGHT: i32 = 520;
 
-    /// 把命中码发给窗口：系统会进入移动/缩放模态循环，直到鼠标抬起。
+    /// 是否已在拖动/缩放中。
+    static DRAGGING: AtomicBool = AtomicBool::new(false);
+
+    /// 拖动/缩放模式：以「初始矩形 + 鼠标位移」推算目标矩形。
+    #[derive(Clone, Copy)]
+    enum Mode {
+        Move,
+        Resize {
+            left: bool,
+            right: bool,
+            top: bool,
+            bottom: bool,
+        },
+    }
+
+    fn mode_of(hit: isize) -> Mode {
+        match hit {
+            HTLEFT => Mode::Resize {
+                left: true,
+                right: false,
+                top: false,
+                bottom: false,
+            },
+            HTRIGHT => Mode::Resize {
+                left: false,
+                right: true,
+                top: false,
+                bottom: false,
+            },
+            HTTOP => Mode::Resize {
+                left: false,
+                right: false,
+                top: true,
+                bottom: false,
+            },
+            HTBOTTOM => Mode::Resize {
+                left: false,
+                right: false,
+                top: false,
+                bottom: true,
+            },
+            HTTOPLEFT => Mode::Resize {
+                left: true,
+                right: false,
+                top: true,
+                bottom: false,
+            },
+            HTTOPRIGHT => Mode::Resize {
+                left: false,
+                right: true,
+                top: true,
+                bottom: false,
+            },
+            HTBOTTOMLEFT => Mode::Resize {
+                left: true,
+                right: false,
+                top: false,
+                bottom: true,
+            },
+            HTBOTTOMRIGHT => Mode::Resize {
+                left: false,
+                right: true,
+                top: false,
+                bottom: true,
+            },
+            _ => Mode::Move,
+        }
+    }
+
+    /// 开始拖动 / 缩放。
+    ///
+    /// 这里**不用** `WM_NCLBUTTONDOWN`：那条路会让系统进入模态循环并同步泵消息，
+    /// 把消息重入地分发回 GPUI（它的 App 状态是 `RefCell`，不可重入）。第五、六轮
+    /// Windows 就是这样在双击/连点标题栏后整体卡死：主线程卡在循环里，按键再也
+    /// 不被处理，而窗口仍能应答 `SendMessage`，探针一路「通过」。
+    ///
+    /// 改成自己按初始矩形 + 鼠标位移算目标位置，在后台线程里 `SetWindowPos`：
+    /// 主线程始终正常跑消息循环，不存在任何嵌套分发。
     pub fn begin(hit: isize) -> bool {
         let Some(hwnd) = active_window() else {
             return false;
         };
-        // 已经在拖动/缩放中：直接放弃本次请求，让当前循环先正常结束。
-        if IN_MODAL_LOOP.swap(true, Ordering::SeqCst) {
+        if DRAGGING.swap(true, Ordering::SeqCst) {
             return false;
         }
-        // 离开作用域时复位标志（含提前返回与 panic）。
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                IN_MODAL_LOOP.store(false, Ordering::SeqCst);
+        let mode = mode_of(hit);
+        // `HWND` 是裸指针（不是 Send）：转成 usize 传进线程再还原。
+        let raw = hwnd as usize;
+        std::thread::spawn(move || {
+            run_drag(raw as HWND, mode);
+            DRAGGING.store(false, Ordering::SeqCst);
+        });
+        true
+    }
+
+    fn run_drag(hwnd: HWND, mode: Mode) {
+        let mut start = POINT { x: 0, y: 0 };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // SAFETY: 句柄来自本进程可见顶层窗口，两个 API 只会写我们提供的结构体。
+        unsafe {
+            let _ = GetCursorPos(&mut start);
+            let _ = GetWindowRect(hwnd, &mut rect);
+        }
+        let base = rect;
+        // 上限 30s：鼠标状态异常时线程不会无限期留在后台。
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            std::thread::sleep(Duration::from_millis(8));
+            // GetAsyncKeyState 读的是全局物理按键状态（本线程没有消息队列）。
+            if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } >= 0 {
+                break;
+            }
+            if Instant::now() > deadline {
+                break;
+            }
+            let mut cursor = POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut cursor) } == 0 {
+                break;
+            }
+            let (dx, dy) = (cursor.x - start.x, cursor.y - start.y);
+            let mut left = base.left;
+            let mut top = base.top;
+            let mut right = base.right;
+            let mut bottom = base.bottom;
+            match mode {
+                Mode::Move => {
+                    left += dx;
+                    top += dy;
+                    right += dx;
+                    bottom += dy;
+                }
+                Mode::Resize {
+                    left: l,
+                    right: r,
+                    top: t,
+                    bottom: b,
+                } => {
+                    if l {
+                        left = (base.left + dx).min(right - MIN_WIDTH);
+                    }
+                    if r {
+                        right = (base.right + dx).max(left + MIN_WIDTH);
+                    }
+                    if t {
+                        top = (base.top + dy).min(bottom - MIN_HEIGHT);
+                    }
+                    if b {
+                        bottom = (base.bottom + dy).max(top + MIN_HEIGHT);
+                    }
+                }
+            }
+            // SAFETY: 句柄有效；SWP_NO* 保证不改 Z 序、不抢焦点。
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    left,
+                    top,
+                    right - left,
+                    bottom - top,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
             }
         }
-        let _reset = Reset;
-        unsafe {
-            let _ = ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, hit as WPARAM, 0);
-        }
-        true
     }
 
     /// 最大化 / 还原切换（`IsZoomed` 是真实的窗口状态，不是标志位）。

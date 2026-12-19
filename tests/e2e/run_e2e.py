@@ -145,7 +145,13 @@ class Harness:
             size = self.log_path.stat().st_size
         except OSError:
             return ""
-        if size <= self.log_offset:
+        if size < self.log_offset:
+            # 文件被重建/截断（应用重启、日志轮转）：游标作废，从头读。
+            # 没有这条保护时游标会一直停在 EOF 之外，后续所有读取都是空串，
+            # 表现为「应用日志没有新增…日志尾部 <空>」，把根因指错方向。
+            drv.log(f"日志文件变小（{size} < {self.log_offset}），重置读取游标")
+            self.log_offset = 0
+        if size == self.log_offset:
             return ""
         try:
             # 必须用二进制模式按字节偏移读取：日志里有中文，文本模式 seek 到
@@ -155,6 +161,14 @@ class Harness:
                 return handle.read().decode("utf-8", errors="replace")
         except OSError:
             return ""
+
+    def log_state(self) -> str:
+        """日志读取状态（写进失败信息，便于区分「应用没写」和「我们没读到」）。"""
+        try:
+            size = self.log_path.stat().st_size
+        except OSError:
+            return f"{self.log_path} 不存在"
+        return f"{self.log_path.name} size={size} offset={self.log_offset}"
 
     def reset_log_cursor(self) -> None:
         self.log_offset = self._log_size()
@@ -216,7 +230,7 @@ class Harness:
         except TimeoutError:
             raise TimeoutError(
                 f"{description or needle}：应用日志没有新增「{needle}」"
-                f"（窗口标题 {self.rect().title}，"
+                f"（窗口标题 {self.rect().title}；{self.log_state()}；"
                 f"日志尾部 {(self.read_log_tail().strip().splitlines() or ['<空>'])[-1]}）"
             ) from None
 
@@ -1110,8 +1124,14 @@ def _check_policy(destination: Path, entries: list[dict], policy: str) -> str:
 def create_zip(h: Harness) -> str:
     destination = h.fresh_destination("created")
     source = h.data / "src"
+    seen = h.log_count("快捷键命中")
     h.key("ctrl+n")
+    h.wait_log("快捷键命中", seen, 6.0, "Ctrl+N 没有命中新建面板的快捷键")
     h.sleep(0.5)
+    h.ensure_focus("新建面板")
+    h.screenshot("create-sheet")
+    # 名称框的聚焦由 `type_checked` 当场核对（读回不一致就立刻失败并留截图），
+    # 这里不盲点坐标、也不额外发 Tab，免得把输入顶到别的字段里。
     h.key("ctrl+a")
     h.type_checked("myzip", "压缩包名称")
     h.key("tab")

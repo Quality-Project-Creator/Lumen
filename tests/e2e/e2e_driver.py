@@ -532,11 +532,25 @@ class Input:
                 f"激活失败（{context or '输入前'}）：前台={_window_title(user32.GetForegroundWindow())}"
             )
             return
-        # 标题栏空白处点一下：确认窗口真的拿到焦点，又不会改变界面状态。
-        x, y = self.target.point(self.target.width // 2, 12)
-        self._windows_mouse(x, y, 0x0002, 1)
-        self._windows_mouse(x, y, 0x0004, 1)
-        time.sleep(0.1)
+        # 键盘消息只发给线程的焦点窗口，所以这里用 GetGUIThreadInfo 校验焦点，
+        # 拿不到就再 SetFocus 一次。
+        #
+        # 以前这里还会「点一下标题栏」来确认焦点，但那个点击对 E2E 是真正的副作用：
+        # 连续几次激活点击会被系统判成双击 → 最大化/还原来回切；在上一版实现里
+        # 还会重入系统的拖动模态循环，把整个应用卡死（第六轮 Windows）。
+        thread = user32.GetWindowThreadProcessId(hwnd, None)
+        gui = _GUITHREADINFO()
+        gui.cbSize = ctypes.sizeof(_GUITHREADINFO)
+        focused = False
+        if thread and user32.GetGUIThreadInfo(thread, ctypes.byref(gui)):
+            focused = int(gui.hwndFocus or 0) == int(hwnd)
+        if not focused:
+            user32.SetFocus(hwnd)
+            time.sleep(0.05)
+            if thread and user32.GetGUIThreadInfo(thread, ctypes.byref(gui)):
+                focused = int(gui.hwndFocus or 0) == int(hwnd)
+        if not focused:
+            log(f"焦点不在 Lumen 窗口上（{context or '输入前'}）：稍后按键可能不生效")
 
     # -- Windows 键鼠注入（唯一实现，全部走 40 字节 INPUT + SendInput） ----
     def _send_input(self, event, context: str) -> None:

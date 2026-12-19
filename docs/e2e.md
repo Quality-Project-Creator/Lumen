@@ -248,7 +248,22 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 | 快捷键是否真的命中无法判断 | 只看到 `WM_KEYDOWN wparam=17/79` 只能证明按键到达，不能证明 GPUI 把 `Ctrl+O` 匹配成了快捷键（`Ctrl+W` 的 `wparam=17/87` 确实到达过） | `OpenSheet` 动作里加 `快捷键命中 ctrl+o` 日志；`open_archive()` 用「日志新增这一行」当判据（`Harness.wait_log`），6s 内没有就直接失败并附窗口标题与日志尾部；启动探针也会按一次 Ctrl+O 记 `shortcut_logged`，Windows 上不命中则整轮 BLOCKED 并写明根因 |
 | 双击最大化只有单向断言 | 用例只验证「变大」 | `window_controls` 增加「已最大化时再双击 → 还原」断言，`checks` 从 3 项变成 4 项 |
 
-## 14. 已知限制
+## 14. 第七轮（run 50533262196）的结论与修复
+
+`window_controls` 4/4 通过、探针 `key_logged/shortcut_logged` 都是 `true`，
+但 17 个打开类用例报「日志没有新增…日志尾部 `<空>`」。**截图证明窗口画面停在
+首页且与上一张像素级一致**，`lumen.log` 在 `20:08:26.302` 之后不再增长 ——
+应用又一次卡进了系统拖拽/缩放模态循环（该循环会应答 `WM_NULL`，所以
+`window_responding` 仍是 `true`，按键却永远不被处理）。
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| 拖拽/连点标题栏后应用整体卡死，日志停在 `双击标题栏（切换最大化）` | `WM_NCLBUTTONDOWN` 会让系统进入**同步泵消息**的模态循环，把消息重入地分发回 GPUI（`App` 状态是 `RefCell`，不可重入）。第六轮的 `click_count >= 2` 守卫没挡住：`MouseDownEvent.click_count` 在 Windows 后端两次按下都是 1（只有 `ClickEvent` 才计数），连点仍然会二次进入循环 | 彻底不再用系统模态循环：`window::begin_drag/begin_resize` 改为「记录初始矩形 + 光标位移」，在后台线程里 `GetAsyncKeyState(VK_LBUTTON)` 轮询 + `SetWindowPos`（`SWP_NOZORDER/NOACTIVATE`，最小 820×520，30s 上限）。主线程始终正常跑消息循环，不存在嵌套分发 |
+| 日志读取报「尾部 `<空>`」，把根因指向日志 | `read_log_tail` 的游标停在 EOF 之外时永远返回空串，且没有任何提示 | 增加「文件变小就重置游标」保护（应用重启/轮转后仍能读），失败信息里带上 `size/offset`（`Harness.log_state()`），一眼区分「应用没写」与「我们没读到」 |
+| E2E 自己的「抢焦点点击」会误触最大化 | `ensure_foreground` 每次都点标题栏正中；连续几次激活点击被系统判成双击 → 最大化/还原来回切 | 去掉这次点击，改用 `AttachThreadInput + SetForegroundWindow + SetFocus`，并用 `GetGUIThreadInfo(hwndFocus)` 校验；焦点仍不对时只记日志、不再点标题栏 |
+| `create_zip` 名称输入读回哨兵 | 与上面同一个卡死（面板根本没打开） | `on_new_action` 加 `快捷键命中 ctrl+n`；`create_zip` 以该日志为判据，并新增 `create-sheet.png` 截图，名称框聚焦由 `type_checked` 当场核对 |
+
+## 15. 已知限制
 
 - Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
   输入可能被丢弃；CI 的普通用户会话不受影响。

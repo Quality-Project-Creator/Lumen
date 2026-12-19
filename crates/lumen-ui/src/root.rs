@@ -3872,6 +3872,8 @@ impl LumenApp {
     }
 
     fn on_new_action(&mut self, _: &NewArchive, _: &mut Window, cx: &mut Context<Self>) {
+        // 与 `on_open_action` 同样：E2E 用这行日志判断快捷键是否真的命中。
+        tracing::debug!("快捷键命中 ctrl+n");
         self.begin_new(cx);
     }
 

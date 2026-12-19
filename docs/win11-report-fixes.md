@@ -19,18 +19,21 @@ E2E 设计见 [`docs/e2e.md`](e2e.md)。
   E2E 在 Linux 上对「最大化」只做能力探测并显式跳过，不伪装成通过。
 - **Windows 补修（第二轮真机 E2E 发现）**：`gpui_platform_windows` 同样没有实现
   `start_window_move` / `start_window_resize`，所以自绘标题栏在 Windows 上是「画得出来
-  但拖不动」。现在 `lumen-platform` 新增 `window::begin_drag/begin_resize`，
-  用 `WM_NCLBUTTONDOWN` + `HT*` 命中码把移动/缩放交回系统（含贴边吸附），
+  但拖不动」。现在由 `lumen-platform` 的 `window::begin_drag/begin_resize` 自己实现，
   `lumen-ui` 在平台层能处理时不再调用 GPUI 的空实现。
-- **Windows 双击补修（第六轮真机 E2E 发现）**：`WM_NCLBUTTONDOWN` 会进入系统模态循环，
-  双击的第二次按下又在循环里重入，两层循环互相等待鼠标抬起 → 主线程回不到消息循环，
-  整轮 18 个用例因为应用冻结全部报「输入错误」。现在：①双击（`click_count >= 2`）
-  不再启动拖动（`root.rs`）；②平台层用 `IN_MODAL_LOOP` 原子标志挡住重入
-  （`begin()` 直接返回 false）；③双击改调 `window::toggle_maximize()`，
+- **Windows 双击补修（第六轮真机 E2E 发现）**：双击改调 `window::toggle_maximize()`，
   用 `IsZoomed` + `ShowWindowAsync(SW_MAXIMIZE/SW_RESTORE)` 做真实的最大化/还原
-  （GPUI 的 `zoom_window()` 只会最大化，已最大化时是空操作）。
-  驱动侧同时新增 `window_responding()`（`SendMessageTimeoutW(WM_NULL)`），
-  应用卡死时直接报「Lumen 无响应」，不再伪装成输入失败。
+  （GPUI 的 `zoom_window()` 只会最大化，已最大化时是空操作）；`on_mouse_down` 对
+  `click_count >= 2` 不再启动拖动。驱动侧另有 `window_responding()`
+  （`SendMessageTimeoutW(WM_NULL)`）在卡死时明确报「Lumen 无响应」。
+- **Windows 拖动实现更换（第七轮真机 E2E 发现）**：原先用
+  `ReleaseCapture + SendMessage(WM_NCLBUTTONDOWN, HTCAPTION/HT*)` 把拖动交给系统，
+  该消息会进入**同步泵消息**的模态循环，把消息重入地分发回 GPUI（其 `App` 状态是
+  `RefCell`，不可重入）——拖拽/连点标题栏之后应用整体卡死，窗口还能应答
+  `SendMessage` 但按键再也不被处理。现在改为非阻塞实现：`begin()` 记录初始矩形，
+  后台线程轮询 `GetAsyncKeyState(VK_LBUTTON)` + `SetWindowPos`（最小 820×520、
+  30s 上限、`SWP_NOZORDER/NOACTIVATE`），主线程始终正常跑消息循环。
+  代价是不再具备系统贴边吸附（Aero Snap），换取的是「绝不卡死」。
 - 相关代码：`crates/lumen-ui/src/root.rs`（`title_bar` / `window_controls` / `resize_edges`）、
   `crates/lumen-app/src/main.rs`。
 
