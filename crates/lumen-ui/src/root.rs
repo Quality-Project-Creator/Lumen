@@ -293,7 +293,13 @@ impl LumenApp {
             .size_full()
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|_, _, window, cx| {
+                cx.listener(|_, event: &gpui::MouseDownEvent, window, cx| {
+                    // 双击的第二次按下不启动拖动：Windows 上拖动走
+                    // `WM_NCLBUTTONDOWN` 的模态循环，重入会互相等待鼠标抬起，
+                    // 主线程再也回不到消息循环（第五轮 Windows 整轮卡死）。
+                    if event.click_count >= 2 {
+                        return;
+                    }
                     tracing::debug!("标题栏按下（拖动命中区）");
                     // 点标题栏不该把键盘焦点从根视图上带走：否则拖完窗口后
                     // 普通字符键就没有接收者了（全局快捷键仍能工作，容易误判）。
@@ -307,7 +313,12 @@ impl LumenApp {
             )
             .on_click(cx.listener(|_, event: &gpui::ClickEvent, window, _| {
                 if event.click_count() >= 2 {
-                    window.zoom_window();
+                    // GPUI 的 zoom_window 只能最大化（已最大化时是空操作），
+                    // 双击要的是「最大化 / 还原」切换（报告 §2.1）。
+                    if !platform_window::toggle_maximize() {
+                        window.zoom_window();
+                    }
+                    tracing::debug!("双击标题栏（切换最大化）");
                 }
             }));
 
@@ -3854,6 +3865,9 @@ impl LumenApp {
     }
 
     fn on_open_action(&mut self, _: &OpenSheet, _: &mut Window, cx: &mut Context<Self>) {
+        // E2E 用它当「快捷键真的被应用匹配到」的判据：只看到 WM_KEYDOWN 不足以
+        // 说明 GPUI 把修饰键 + 按键组合匹配成了 ctrl-o（第五轮 Windows 就缺这条）。
+        tracing::debug!("快捷键命中 ctrl+o");
         self.begin_open(cx);
     }
 

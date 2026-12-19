@@ -504,6 +504,13 @@ class Input:
     def _windows_activate(self, context: str) -> None:
         user32 = self.user32
         hwnd = self.target.handle
+        # 先确认应用还在处理消息：卡死的窗口会「接受」激活与注入、但什么都不做，
+        # 那样每个用例都会报「输入错误」，把真正的根因埋掉。
+        if not window_responding(hwnd):
+            raise RuntimeError(
+                f"Lumen 无响应：消息循环已卡死（{context or '输入前'}，hwnd={int(hwnd)}，"
+                f"标题={_window_title(hwnd)}），注入的键鼠不会被处理"
+            )
         foreground = user32.GetForegroundWindow()
         if foreground != hwnd:
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
@@ -897,6 +904,34 @@ def foreground_title() -> str:
         except Exception:  # noqa: BLE001
             return ""
     return ""
+
+
+def window_responding(hwnd, timeout_ms: int = 1500) -> bool:
+    """窗口是否还在处理消息（`SendMessageTimeoutW(WM_NULL)`，不会把自己卡住）。
+
+    应用一旦卡在模态循环里就再也回不到正常消息循环，这时注入的键鼠全部石沉
+    大海，症状和「注入失败」完全一样。第五轮 Windows 双击标题栏后整轮 18 个
+    用例都栽在这里，必须先能把这个状态单独识别出来。
+    """
+    if not IS_WINDOWS or not hwnd:
+        return True
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.SendMessageTimeoutW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.c_size_t,
+        ctypes.c_ssize_t,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+    result = ctypes.c_size_t()
+    # SMTO_ABORTIFHUNG(0x0002)：目标不处理消息就立刻返回，而不是干等。
+    ok = user32.SendMessageTimeoutW(
+        ctypes.c_void_p(int(hwnd)), 0x0000, 0, 0, 0x0002, timeout_ms, ctypes.byref(result)
+    )
+    return bool(ok)
 
 
 def _windows_vk(key: str) -> int:

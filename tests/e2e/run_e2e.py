@@ -194,6 +194,32 @@ class Harness:
             "等待回到首页（窗口标题恢复为 Lumen）",
         )
 
+    def log_count(self, needle: str) -> int:
+        """应用日志里某个标记出现次数（用来确认「这一次」动作真的被执行）。"""
+        return self.read_log_tail().count(needle)
+
+    def wait_log(
+        self, needle: str, before: int, timeout: float = 5.0, description: str = ""
+    ) -> None:
+        """等应用日志里**新增**一条标记。
+
+        基线必须由调用方在触发动作**之前**取好：动作本身很快，先按键再取基线
+        会把刚写下的那一行算进基线，永远等不到「新增」。
+        """
+        try:
+            drv.wait_until(
+                lambda: self.log_count(needle) > before,
+                timeout,
+                0.15,
+                description or f"等待应用日志出现 {needle}",
+            )
+        except TimeoutError:
+            raise TimeoutError(
+                f"{description or needle}：应用日志没有新增「{needle}」"
+                f"（窗口标题 {self.rect().title}，"
+                f"日志尾部 {(self.read_log_tail().strip().splitlines() or ['<空>'])[-1]}）"
+            ) from None
+
     def ensure_focus(self, context: str) -> None:
         """把焦点还给 Lumen（打开系统默认程序、系统面板之后必须做）。"""
         self.input.ensure_foreground(context)
@@ -207,6 +233,7 @@ class Harness:
         result: dict = {"platform": sys.platform}
         if drv.IS_WINDOWS:
             result["diagnostics"] = drv.windows_input_diagnostics(self.rect())
+            result["window_responding"] = drv.window_responding(self.rect().handle)
             if self.process is not None:
                 pid = self.process.pid
                 result["windows"] = drv.enum_process_windows(pid)
@@ -243,6 +270,18 @@ class Harness:
             )
         if drv.IS_WINDOWS and not result.get("key_logged"):
             result["keyboard_layers"] = self.keyboard_layers()
+        # 快捷键探针：`a` 只能证明按键到达，证明不了「修饰键 + 按键」被 GPUI 匹配成
+        # 快捷键。这里真的按一次 Ctrl+O，用应用侧的「快捷键命中」日志当判据。
+        self.reset_log_cursor()
+        self.input.hotkey("ctrl+o")
+        self.sleep(0.8)
+        tail = self.read_log_tail()
+        result["shortcut_logged"] = "快捷键命中" in tail
+        result["shortcut_samples"] = [line for line in tail.splitlines() if "快捷键" in line]
+        if result["shortcut_logged"]:
+            # 关掉探针打开的面板，让用例从首页开始。
+            self.input.hotkey("escape")
+            self.sleep(0.3)
         drv.log(f"输入探针：{json.dumps(result, ensure_ascii=False)}")
         return result
 
@@ -509,7 +548,11 @@ class Harness:
         expect_failure: bool = False,
     ) -> None:
         self.ensure_focus("打开压缩包")
+        # 只看到 WM_KEYDOWN 不代表 GPUI 把 Ctrl+O 匹配成了快捷键：应用在
+        # `OpenSheet` 动作里记了「快捷键命中」，必须看到新增的这一行才算唤出面板。
+        seen = self.log_count("快捷键命中")
         self.key("ctrl+o")
+        self.wait_log("快捷键命中", seen, 6.0, "Ctrl+O 没有命中打开面板的快捷键")
         self.sleep(0.4)
         self.key("ctrl+a")
         self.type_checked(str(path), "压缩包路径")
@@ -696,10 +739,14 @@ def window_controls(h: Harness) -> str:
     else:
         assert maximized, "双击标题栏没有最大化"
         checks += 1
-    # 复原，方便后续用例。
-    if maximized:
-        h.click(h.rect().width - 62, 26)
-        h.sleep(0.6)
+        # 已最大化时再双击标题栏应当还原（不是只朝一个方向走）。
+        h.double_click(zoomed.width / 2, 26)
+        h.sleep(0.8)
+        restored = h.rect()
+        assert (
+            restored.width < zoomed.width - 20 or restored.height < zoomed.height - 20
+        ), f"双击已最大化的标题栏没有还原（{zoomed.width}x{zoomed.height} → {restored.width}x{restored.height}）"
+        checks += 1
 
     before = h.rect()
     h.drag(before.width - 3, before.height / 2, before.width + 90, before.height / 2)
@@ -1319,6 +1366,14 @@ def main() -> int:
             blocked_reason = (
                 "Windows runner 收不到真实键鼠输入（输入探针未在应用日志里看到按键），"
                 "详见 report 的 input_probe / input_diagnostics"
+            )
+            drv.log(f"BLOCKED：{blocked_reason}")
+        elif drv.IS_WINDOWS and probe.get("shortcut_logged") is False:
+            # 按键能到、组合键匹配不上：所有「Ctrl+O 打开」的用例都会卡在输入自检，
+            # 与其报 18 个「输入错误」，不如在这里把根因说清楚。
+            blocked_reason = (
+                "Windows 上 Ctrl+O 没有被应用匹配成快捷键（应用日志里没有「快捷键命中」），"
+                "详见 report 的 input_probe.key_samples / shortcut_samples"
             )
             drv.log(f"BLOCKED：{blocked_reason}")
         selected = CASES

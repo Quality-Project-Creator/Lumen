@@ -22,6 +22,15 @@ E2E 设计见 [`docs/e2e.md`](e2e.md)。
   但拖不动」。现在 `lumen-platform` 新增 `window::begin_drag/begin_resize`，
   用 `WM_NCLBUTTONDOWN` + `HT*` 命中码把移动/缩放交回系统（含贴边吸附），
   `lumen-ui` 在平台层能处理时不再调用 GPUI 的空实现。
+- **Windows 双击补修（第六轮真机 E2E 发现）**：`WM_NCLBUTTONDOWN` 会进入系统模态循环，
+  双击的第二次按下又在循环里重入，两层循环互相等待鼠标抬起 → 主线程回不到消息循环，
+  整轮 18 个用例因为应用冻结全部报「输入错误」。现在：①双击（`click_count >= 2`）
+  不再启动拖动（`root.rs`）；②平台层用 `IN_MODAL_LOOP` 原子标志挡住重入
+  （`begin()` 直接返回 false）；③双击改调 `window::toggle_maximize()`，
+  用 `IsZoomed` + `ShowWindowAsync(SW_MAXIMIZE/SW_RESTORE)` 做真实的最大化/还原
+  （GPUI 的 `zoom_window()` 只会最大化，已最大化时是空操作）。
+  驱动侧同时新增 `window_responding()`（`SendMessageTimeoutW(WM_NULL)`），
+  应用卡死时直接报「Lumen 无响应」，不再伪装成输入失败。
 - 相关代码：`crates/lumen-ui/src/root.rs`（`title_bar` / `window_controls` / `resize_edges`）、
   `crates/lumen-app/src/main.rs`。
 

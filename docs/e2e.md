@@ -236,7 +236,19 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 | `type_text` 该用哪种注入方式不明确 | 三种方式混用 | 默认 `vk`（唯一在真机上验证过能送达 GPUI 并被根视图处理的方式）；非 ASCII 走剪贴板 + 真实 Ctrl/Cmd+V；`unicode` 只留给 `keyboard_layers()` 诊断 |
 | Windows artifact 仍无 `screenshots/` | `Screenshot.capture()` 的兜底分支被错位塞到了 `annotate()` 的 `return` 之后（永远执行不到），函数体只剩 ffmpeg 一支；而 Windows/macOS 的截图命令把**输出**选项 `-frames:v 1` 放在了 `-i` 之前，ffmpeg 每次报错 → `capture()` 返回 `None` | 截图命令改成 `-f gdigrab -i desktop -frames:v 1 -y`（macOS 同理）；`capture()` 重写为「ffmpeg → PowerShell .NET `CopyFromScreen`（Windows）→ PyAutoGUI → PIL `ImageGrab`」逐级兜底，每种手段的失败原因记进 `screenshot_errors`；用例失败时固定截 `screenshots/<case>-failure.png` |
 
-## 13. 已知限制
+## 13. 第六轮（run 50530426669）的结论与修复
+
+第五轮之后输入注入已经生效（`key_logged: true`、40 张截图、19 个用例都执行了），
+但 **Windows 上应用在第一个用例的「双击标题栏」处卡死**，之后所有按键都石沉大海。
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| 18 个用例都卡在「压缩包路径输入错误」（剪贴板仍是 `LUMEN-E2E-CLIP-*` 哨兵），`lumen.log` 在 `19:38:37 标题栏按下` 之后再无任何记录 | 双击标题栏时第二次按下又调用了一次 `WM_NCLBUTTONDOWN`：该消息会进入系统的移动模态循环并同步泵消息，嵌套的第二层模态循环与第一层互相等待鼠标抬起，主线程再也回不到正常消息循环（窗口还在、标题还能读、`SetForeground` 也成功，所以之前的探针全都「通过」） | ①`root.rs` 在 `on_mouse_down` 里对 `click_count >= 2` 直接返回，不启动拖动；②平台层 `begin()` 用 `IN_MODAL_LOOP` 原子标志挡住重入（已在循环里就返回 `false`，交给 GPUI 兜底）；③双击改调 `window::toggle_maximize()`：`IsZoomed` 判断真实状态后 `ShowWindowAsync(SW_MAXIMIZE)` / `SW_RESTORE`，已最大化时会真的还原（GPUI 的 `zoom_window()` 只会最大化） |
+| 卡死被误报成「输入错误」 | 没有任何「应用是否还在处理消息」的判据 | 驱动新增 `window_responding()`（`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG)`）：每次激活前先探测，卡死直接 `RuntimeError: Lumen 无响应…（hwnd/标题）`；探针结果写进 `input_probe.window_responding` |
+| 快捷键是否真的命中无法判断 | 只看到 `WM_KEYDOWN wparam=17/79` 只能证明按键到达，不能证明 GPUI 把 `Ctrl+O` 匹配成了快捷键（`Ctrl+W` 的 `wparam=17/87` 确实到达过） | `OpenSheet` 动作里加 `快捷键命中 ctrl+o` 日志；`open_archive()` 用「日志新增这一行」当判据（`Harness.wait_log`），6s 内没有就直接失败并附窗口标题与日志尾部；启动探针也会按一次 Ctrl+O 记 `shortcut_logged`，Windows 上不命中则整轮 BLOCKED 并写明根因 |
+| 双击最大化只有单向断言 | 用例只验证「变大」 | `window_controls` 增加「已最大化时再双击 → 还原」断言，`checks` 从 3 项变成 4 项 |
+
+## 14. 已知限制
 
 - Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
   输入可能被丢弃；CI 的普通用户会话不受影响。
