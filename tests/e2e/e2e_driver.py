@@ -301,6 +301,7 @@ class Input:
     def __init__(self) -> None:
         self.target: Window | None = None
         self.pid: int | None = None
+        self.send_failures = 0
         if IS_WINDOWS:
             self.user32 = ctypes.windll.user32
             self._extra = (ctypes.c_ulong * 2)()
@@ -632,6 +633,85 @@ class Input:
             flags |= 0x8000 | 0x0001
         if flags == 0:
             flags = 0x0001 | 0x8000
+        event = _INPUT()
+        event.type = 0
+        event.u.mi.dx = normalized_x
+        event.u.mi.dy = normalized_y
+        event.u.mi.mouseData = wheel if wheel else (0x0010 if button == 2 else 0)
+        event.u.mi.dwFlags = flags
+        self._send_input(event)
+
+    def _send_input(self, event) -> int:
+        """发送一条 INPUT 并检查返回值。
+
+        之前键盘注入一直「静默无效」，就是因为键盘版 `INPUT` 结构少了联合体填充
+        （32 B vs 真正的 40 B），SendInput 直接返回 0，而我们从不看返回值。
+        """
+        sent = self.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_INPUT))
+        if sent != 1:
+            self.send_failures += 1
+            if self.send_failures <= 5:
+                log(
+                    f"SendInput 失败 type={event.type} "
+                    f"size={ctypes.sizeof(_INPUT)} err={ctypes.get_last_error()}"
+                )
+        return sent
+
+    def _keyboard_event(self, vk: int, is_down: bool, mode: str = "vk", char: str = "") -> None:
+        event = _INPUT()
+        event.type = 1
+        up = 0 if is_down else 0x0002
+        if mode == "unicode":
+            event.u.ki.wVk = 0
+            event.u.ki.wScan = ord(char)
+            event.u.ki.dwFlags = 0x0004 | up
+        elif mode == "scancode":
+            event.u.ki.wVk = 0
+            event.u.ki.wScan = self.user32.MapVirtualKeyW(vk, 0)
+            event.u.ki.dwFlags = 0x0008 | up
+        else:  # "vk"：虚拟键 + 扫描码（真实键盘的消息形态）
+            event.u.ki.wVk = vk
+            event.u.ki.wScan = self.user32.MapVirtualKeyW(vk, 0)
+            flags = up
+            if vk in _WINDOWS_EXTENDED_VK:
+                flags |= 0x0001
+            event.u.ki.dwFlags = flags
+        self._send_input(event)
+
+    def _windows_key(self, vk: int, is_down: bool, mode: str = "vk") -> None:
+        self._keyboard_event(vk, is_down, mode)
+
+    def _windows_unicode_key(self, char: str, is_down: bool, mode: str = "unicode") -> None:
+        self._keyboard_event(0, is_down, mode, char)
+
+    def send_text(self, text: str, mode: str = "vk") -> None:
+        """按指定注入方式输入 ASCII 文本（诊断对比用）。"""
+        for char in text:
+            vk = _windows_ascii_vk(char)
+            if vk is None:
+                raise RuntimeError(f"ASCII VK 表缺少字符 {char!r}")
+            self._keyboard_event(vk, True, mode, char)
+            self._keyboard_event(vk, False, mode, char)
+            time.sleep(0.01)
+
+    def key(self, name: str) -> None:
+        self.hotkey(name)
+
+    # -- 平台实现细节 -----------------------------------------------------
+    def _windows_mouse(
+        self, x: int, y: int, flags: int, button: int, clicks: int = 1, wheel: int = 0
+    ) -> None:
+        user32 = self.user32
+        width = user32.GetSystemMetrics(78) or 1920
+        height = user32.GetSystemMetrics(79) or 1080
+        normalized_x = int(x * 65535 / max(width - 1, 1))
+        normalized_y = int(y * 65535 / max(height - 1, 1))
+        if flags in (0x0002, 0x0004):
+            flags |= 0x8000 | 0x0001
+        if flags == 0x0800:
+            flags |= 0x8000 | 0x0001
+        if flags == 0:
+            flags = 0x0001 | 0x8000
 
         class MOUSEINPUT(ctypes.Structure):
             _fields_ = [
@@ -770,6 +850,62 @@ def _window_title(hwnd: int) -> str:
     buffer = ctypes.create_unicode_buffer(length + 1)
     user32.GetWindowTextW(hwnd, buffer, length + 1)
     return buffer.value
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_long),
+        ("dy", ctypes.c_long),
+        ("mouseData", ctypes.c_ulong),
+        ("dwFlags", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("dwExtraInfo", ctypes.c_void_p),
+    ]
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_ushort),
+        ("wScan", ctypes.c_ushort),
+        ("dwFlags", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("dwExtraInfo", ctypes.c_void_p),
+    ]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", ctypes.c_ulong),
+        ("wParamL", ctypes.c_ushort),
+        ("wParamH", ctypes.c_ushort),
+    ]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    """`INPUT` 必须用联合体定义：只写 KEYBDINPUT 会少 8 字节填充。"""
+
+    _fields_ = [("type", ctypes.c_ulong), ("u", _INPUTUNION)]
+
+
+def _windows_ascii_vk(char: str) -> int | None:
+    """ASCII 字符 → 虚拟键码（US 布局，诊断与 Notepad 对照用）。"""
+    if char.isalpha():
+        return ord(char.upper())
+    if char.isdigit():
+        return ord(char)
+    return {
+        " ": 0x20,
+        "/": 0xBF,
+        "\\": 0xDC,
+        ".": 0xBE,
+        "-": 0xBD,
+        "_": 0xBD,  # 需要 Shift，诊断里只用小写路径
+        ":": 0xBA,
+    }.get(char)
 
 
 def foreground_title() -> str:
@@ -1461,3 +1597,107 @@ def post_windows_key(hwnd: int, vk: int) -> bool:
     """诊断用：直接 PostMessage 一条 WM_KEYDOWN（不进入正式方案）。"""
     user32 = ctypes.windll.user32
     return bool(user32.PostMessageW(ctypes.c_void_p(hwnd), 0x0100, vk, 1))  # WM_KEYDOWN
+
+
+def _find_window_by_class(fragment: str) -> int | None:
+    """按窗口类名找可见窗口（记事本对照用）。"""
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def callback(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        buffer = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, buffer, 256)
+        if fragment.lower() in buffer.value.lower() and user32.GetWindowTextLengthW(hwnd) > 0:
+            found.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(callback, 0)
+    return found[0] if found else None
+
+
+def launch_notepad() -> tuple[int | None, subprocess.Popen | None]:
+    """开一个记事本当「键盘注入对照目标」。"""
+    try:
+        process = subprocess.Popen(["notepad.exe"])
+    except OSError:
+        return None, None
+    for _ in range(40):
+        hwnd = _find_window_by_class("Notepad")
+        if hwnd:
+            return hwnd, process
+        time.sleep(0.25)
+    return None, process
+
+
+def notepad_state(hwnd: int) -> dict:
+    """读取记事本标题与被输入的内容（Win11 记事本是子 RichEdit）。"""
+    user32 = ctypes.windll.user32
+    state = {"title": _window_title(hwnd)}
+    edit = user32.FindWindowExW(ctypes.c_void_p(hwnd), None, "Edit", None)
+    target = edit or hwnd
+    length = user32.SendMessageW(ctypes.c_void_p(target), 0x000E, 0, 0)  # WM_GETTEXTLENGTH
+    buffer = ctypes.create_unicode_buffer(max(int(length), 1) + 1)
+    user32.SendMessageW(ctypes.c_void_p(target), 0x000D, len(buffer), ctypes.byref(buffer))
+    state["text"] = buffer.value
+    return state
+
+
+def enum_process_windows(pid: int) -> list[dict]:
+    """列出该进程的所有顶层窗口（含隐藏），带类名/标题/线程。"""
+    user32 = ctypes.windll.user32
+    windows: list[dict] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def callback(hwnd, _lparam):
+        owner = ctypes.c_ulong()
+        thread = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value != pid:
+            return True
+        class_buffer = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, class_buffer, 256)
+        windows.append(
+            {
+                "hwnd": int(hwnd),
+                "class": class_buffer.value,
+                "title": _window_title(hwnd),
+                "tid": thread,
+                "visible": bool(user32.IsWindowVisible(hwnd)),
+            }
+        )
+        return True
+
+    user32.EnumWindows(callback, 0)
+    return windows
+
+
+def process_threads(pid: int) -> list[int]:
+    """进程线程列表（THREADENTRY32 快照）。"""
+    kernel32 = ctypes.windll.kernel32
+
+    class THREADENTRY32(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", ctypes.c_ulong),
+            ("cntUsage", ctypes.c_ulong),
+            ("th32ThreadID", ctypes.c_ulong),
+            ("th32OwnerProcessID", ctypes.c_ulong),
+            ("tpBasePri", ctypes.c_long),
+            ("tpDeltaPri", ctypes.c_long),
+            ("dwFlags", ctypes.c_ulong),
+        ]
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000004, 0)
+    if snapshot == -1:
+        return []
+    entry = THREADENTRY32()
+    entry.dwSize = ctypes.sizeof(THREADENTRY32)
+    threads = []
+    ok = kernel32.Thread32First(snapshot, ctypes.byref(entry))
+    while ok:
+        if entry.th32OwnerProcessID == pid:
+            threads.append(entry.th32ThreadID)
+        ok = kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+    kernel32.CloseHandle(snapshot)
+    return threads

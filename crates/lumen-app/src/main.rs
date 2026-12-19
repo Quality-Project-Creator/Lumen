@@ -24,6 +24,7 @@ use tracing_subscriber::EnvFilter;
 
 fn main() {
     init_tracing();
+    input_trace::install();
 
     // 清理上次被强制结束/断电留下的临时文件（LS-10，规格 7.6）。
     let removed = lumen_archive::cleanup_stale_temp_files();
@@ -191,5 +192,75 @@ fn init_tracing() {
                 .with_target(false)
                 .try_init();
         }
+    }
+}
+
+#[cfg(not(windows))]
+mod input_trace {
+    /// 非 Windows 平台没有这个诊断。
+    pub fn install() {}
+}
+
+/// 输入消息诊断（仅 Windows，需显式开启 `LUMEN_INPUT_TRACE=1`）。
+///
+/// 无头 E2E 里出现过「鼠标注入到达、键盘注入没反应」的情况，需要区分
+/// 「消息没进窗口」和「进了窗口但 GPUI 没处理」。这里在线程级挂一个
+/// `WH_GETMESSAGE` 钩子（同进程回调，不需要 DLL），在消息出队时记录
+/// WM_KEYDOWN / WM_CHAR，默认完全关闭。
+#[cfg(windows)]
+#[allow(unsafe_code)] // 仅此处调用 Win32 的 SetWindowsHookExW/CallNextHookEx，且默认关闭
+mod input_trace {
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, SetWindowsHookExW, HC_ACTION, WH_GETMESSAGE, WM_CHAR, WM_KEYDOWN,
+        WM_SYSKEYDOWN,
+    };
+
+    pub fn install() {
+        if std::env::var_os("LUMEN_INPUT_TRACE").is_none() {
+            return;
+        }
+        // SAFETY: 线程级钩子，回调在本进程内、消息循环所在线程上执行。
+        let hook = unsafe {
+            SetWindowsHookExW(
+                WH_GETMESSAGE,
+                Some(callback),
+                std::ptr::null_mut(),
+                GetCurrentThreadId(),
+            )
+        };
+        if hook.is_null() {
+            tracing::warn!("输入消息跟踪安装失败");
+        } else {
+            // 钩子故意不卸载：进程退出时由系统回收，避免释放后再回调。
+            tracing::info!("输入消息跟踪已开启");
+        }
+    }
+
+    unsafe extern "system" fn callback(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 {
+            // SAFETY: 按 Win32 契约，HC_ACTION 时 lparam 指向有效的 MSG。
+            let msg = unsafe { &*(lparam as *const Msg) };
+            if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR) {
+                tracing::debug!(
+                    message = format_args!("{:#06x}", msg.message),
+                    wparam = msg.wparam,
+                    lparam = msg.lparam,
+                    scan = (msg.lparam >> 16) & 0xFF,
+                    "窗口消息"
+                );
+            }
+        }
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+    }
+
+    /// `MSG` 的前三个字段与 Win32 布局一致，这里只需要这三个。
+    #[repr(C)]
+    struct Msg {
+        _hwnd: *mut core::ffi::c_void,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
     }
 }

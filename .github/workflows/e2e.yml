@@ -131,13 +131,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-${{ runner.os }}-${{ github.run_attempt }}
-          if-no-files-found: warn
+          # 整目录上传：任一子目录为空时也不会把 screenshots 漏掉。
+          if-no-files-found: ignore
           retention-days: 14
-          path: |
-            artifacts/e2e/report/**
-            artifacts/e2e/video/**
-            artifacts/e2e/screenshots/**
-            artifacts/e2e/logs/**
+          path: artifacts/e2e/
 
       - name: Print report summary
         if: always()

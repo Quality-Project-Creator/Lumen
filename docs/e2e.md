@@ -213,7 +213,15 @@ E2E 只是把它暴露出来。
 Windows 上若探针判定按键未送达，整轮标记 RESTRICTED 并输出
 `report/INPUT-BLOCKED.md`（含会话/桌面/焦点/注入返回值），同时保持 CI 红色。
 
-## 11. 已知限制
+## 11. 第四轮（run 50523866670）的结论与修复
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| Windows：鼠标点击到达、`SendInput` 键盘完全无效；会话/前台/焦点/UIPI 都正常 | 键盘版 `INPUT` 结构只声明了 `KEYBDINPUT`，没有联合体填充：x64 上是 32 字节，而 Win32 要求 40 字节（联合体按 `MOUSEINPUT` 对齐）。`cbSize` 不对 → `SendInput` 直接失败返回 0；而鼠标路径用的是含 `MOUSEINPUT` 的 40 字节结构，所以「只有键盘不通」 | 驱动改成模块级 `_INPUT`（`ctypes.Union` 含 mi/ki/hi）+ `_send_input()` 检查返回值并记录失败次数/错误码 |
+| 之前无法判断「注入失败 / 消息没到 / 应用忽略」 | 缺少分层诊断 | 新增：①记事本对照（同一套调用能否出字）；②三种注入方式 `vk` / `scancode` / `KEYEVENTF_UNICODE` 分别在记事本和 Lumen 上记录结果；③`EnumWindows` 列出 Lumen 进程全部顶层窗口（class/title/pid/tid）+ 线程列表；④应用侧 `LUMEN_INPUT_TRACE=1` 时用线程级 `WH_GETMESSAGE` 钩子在 GPUI 之前记录 `WM_KEYDOWN/WM_CHAR`（默认关闭）；⑤点击坐标标注截图 |
+| Windows artifact 缺 screenshots | 阻断分支没有任何用例截图，probe 的截图若失败目录就是空的；上传按子目录 glob 会整个漏掉 | 启动时固定截一张 `startup.png`；上传改成整目录 `artifacts/e2e/` + `if-no-files-found: ignore` |
+
+## 12. 已知限制
 
 - Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
   输入可能被丢弃；CI 的普通用户会话不受影响。

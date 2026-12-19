@@ -114,6 +114,9 @@ class Harness:
         env.setdefault("RUST_BACKTRACE", "1")
         # debug 级别会记录每一次按键：用来判断「输入到底有没有送达应用」。
         env.setdefault("RUST_LOG", "lumen_ui=debug,lumen=debug")
+        if drv.IS_WINDOWS:
+            # 应用侧在 GPUI 之前记录 WM_KEYDOWN/WM_CHAR，用来区分「没到窗口」与「GPUI 忽略」。
+            env.setdefault("LUMEN_INPUT_TRACE", "1")
         self.log_offset = self._log_size()
         self.process = subprocess.Popen(
             [str(self.exe)],
@@ -124,6 +127,7 @@ class Harness:
         self.window = drv.wait_until(drv.find_window, 40, 0.4, "等待 Lumen 窗口")
         self.startup_rect = self.window
         self.input.attach(self.window, self.process.pid)
+        self.shot.capture("startup")
         if drv.IS_WINDOWS:
             drv.log(f"前台窗口：{drv.foreground_title() or '未知'}")
         self.sleep(1.2)
@@ -203,6 +207,10 @@ class Harness:
         result: dict = {"platform": sys.platform}
         if drv.IS_WINDOWS:
             result["diagnostics"] = drv.windows_input_diagnostics(self.rect())
+            if self.process is not None:
+                pid = self.process.pid
+                result["windows"] = drv.enum_process_windows(pid)
+                result["threads"] = drv.process_threads(pid)
         self.ensure_focus("输入探针")
         rect = self.rect()
         # 点右下角的内容留白：能验证鼠标链路，又不会碰到拖放区/列表行。
@@ -233,7 +241,60 @@ class Harness:
             result["screenshot"] = str(
                 self.shot.annotate(shot, [(point[0], point[1], "probe click")], "input-probe-annotated")
             )
+        if drv.IS_WINDOWS and not result.get("key_logged"):
+            result["keyboard_layers"] = self.keyboard_layers()
         drv.log(f"输入探针：{json.dumps(result, ensure_ascii=False)}")
+        return result
+
+    def keyboard_layers(self) -> dict:
+        """键盘注入分层诊断（Windows）：记事本对照 + 三种注入方式。
+
+        判断顺序：同一套调用在记事本能出字 → 注入参数没问题，问题在应用；
+        出不了字 → 注入参数/环境问题。再对着 Lumen 记录每种方式是否被应用收到。
+        """
+        if not drv.IS_WINDOWS:
+            return {}
+        result: dict = {"modes": {}}
+        hwnd, notepad = drv.launch_notepad()
+        result["notepad_hwnd"] = hwnd
+        try:
+            if not hwnd:
+                result["notepad_error"] = "记事本未启动"
+            else:
+                drv.log(f"记事本对照窗口：{hwnd}")
+                for mode in ("vk", "scancode", "unicode"):
+                    drv.ctypes.windll.user32.SetForegroundWindow(hwnd)
+                    self.sleep(0.2)
+                    self.input.send_text("lumen", mode)
+                    self.sleep(0.3)
+                    state = drv.notepad_state(hwnd)
+                    ok = "lumen" in (state.get("text") or "").lower()
+                    result["modes"].setdefault(mode, {})["notepad"] = {
+                        "ok": ok,
+                        "title": state.get("title"),
+                        "text": (state.get("text") or "")[:60],
+                    }
+                    self.screenshot(f"keyboard-{mode}-notepad")
+            # 对 Lumen 做同样的注射，看应用日志
+            for mode in ("vk", "scancode", "unicode"):
+                self.ensure_focus(f"键盘诊断 {mode}")
+                self.reset_log_cursor()
+                self.input.send_text("lumen", mode)
+                self.sleep(0.6)
+                keys = [line for line in self.read_log_tail().splitlines() if "按键" in line]
+                messages = [line for line in self.read_log_tail().splitlines() if "窗口消息" in line]
+                result["modes"].setdefault(mode, {})["lumen"] = {
+                    "key_logged": bool(keys),
+                    "raw_messages": len(messages),
+                    "sample": keys[-2:],
+                }
+        finally:
+            if notepad:
+                try:
+                    notepad.terminate()
+                except Exception:  # noqa: BLE001
+                    pass
+        drv.log(f"键盘分层诊断：{json.dumps(result, ensure_ascii=False)}")
         return result
 
     # -- 输入自检 ---------------------------------------------------------
