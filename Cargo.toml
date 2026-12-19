@@ -72,7 +72,9 @@ gpui-platform = { package = "gpui_platform", version = "0.3.0", features = [
 ] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# 默认禁止 unsafe；只有平台层调用 Win32（自绘标题栏的拖拽/缩放）例外，
+# 那一处用模块级 `#[allow(unsafe_code)]` 显式豁免并写明理由。
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 # 骨架阶段先只开高价值规则，避免噪音淹没真实问题。

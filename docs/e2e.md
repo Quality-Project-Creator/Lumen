@@ -187,7 +187,20 @@ runner 的实际分辨率/权限调整环境变量（见「已知限制」），
 | macOS 录像 0 字节 | `avfoundation` 在无显示设备的 runner 上抓不到帧 | 改成 `screencapture -x` 定时抓帧（`sips -Z 1280` 缩图）→ 结束后 ffmpeg 合成 mp4；仍失败则用运行期关键截图拼幻灯片，保证 artifact 里有可播放视频 |
 | 整轮 1286s 逼近超时 | 每个失败用例都等满 90s | 收紧到 25–45s，并用「窗口标题 + 应用日志」做状态判据，失败立刻带原因退出 |
 
-## 9. 已知限制
+## 9. 第二轮（run 50513616264）的结论与修复
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| macOS 18 个用例卡在「打开 XX 未完成」，路径被输成 `?RUNNER?WORK?LUMEN?` | 逐字符发键时只在需要 Shift 的字符上调用 `CGEventSetFlags`；`U` 用过 Shift 之后状态粘住，后续 `/` 变 `?`、`2` 变 `@` | 每个字符事件都显式 `CGEventSetFlags(event, flags)`（含 `0`），Shift 不再是残留状态 |
+| 输入错了只能等 25s 超时 | 没有输入回读 | 新增 `type_checked()`：全选 + 复制 + 读剪贴板（先写哨兵，避免读到旧内容）逐字符比对，不一致立刻失败并留截图；密码框按设计禁止复制，跳过自检且不打印明文 |
+| Windows 19 个用例全败，Ctrl+O 唤不出面板、标题栏拖不动 | ① 进程未声明 DPI 感知，`GetWindowRect`/光标坐标被虚拟化；② 窗口不是前台，`SendInput` 的键打给了别的窗口；③ `gpui_platform_windows` 没实现 `start_window_move`/`start_window_resize`，自绘标题栏在 Windows 上根本无法拖动 | ① 启动即 `SetProcessDpiAwarenessContext(PER_MONITOR_V2)`（回退 `SetProcessDpiAwareness`/`SetProcessDPIAware`）；② 每次键鼠前 `ensure_foreground()`：`ShowWindow`+`SetForegroundWindow`，必要时 `AttachThreadInput` 抢前台并点一下标题栏，把前台窗口标题写进日志；③ 平台层新增 `lumen_platform::window`，用 `WM_NCLBUTTONDOWN` + `HT*` 命中码把拖拽/缩放交回系统（Windows 才生效） |
+| Windows 按键名解析不出 | `SendInput` 只给了虚拟键，`wScan=0`；GPUI 从 `WM_KEYDOWN` 的 lParam 高位取扫描码 | 注入时补 `MapVirtualKeyW(vk, 0)`，方向键/Home/End 等加 `KEYEVENTF_EXTENDEDKEY` |
+| Windows 视频缺 moov | `Recorder.stop()` 用 `SIGINT`，Windows 上无效，ffmpeg 变孤儿；`_is_playable` 只看体积，误判成功 | 停止改为向 ffmpeg stdin 写 `q` 并 wait（超时才 terminate→kill）；之后用 `ffprobe` 校验视频流，不通过就走帧/截图合成兜底 |
+
+Windows 的窗口拖拽/缩放属于**应用缺陷**（真实用户也拖不动），修复写在平台层；
+E2E 只是把它暴露出来。
+
+## 10. 已知限制
 
 - Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
   输入可能被丢弃；CI 的普通用户会话不受影响。

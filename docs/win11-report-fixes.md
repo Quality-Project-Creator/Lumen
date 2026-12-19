@@ -17,6 +17,11 @@ E2E 设计见 [`docs/e2e.md`](e2e.md)。
   没有实现 `minimize_window` / `zoom_window`（调用是空操作）。因此 Linux 只画关闭键，
   最小化/最大化交给桌面环境提供的原生标题栏；Windows/macOS 三键齐全。
   E2E 在 Linux 上对「最大化」只做能力探测并显式跳过，不伪装成通过。
+- **Windows 补修（第二轮真机 E2E 发现）**：`gpui_platform_windows` 同样没有实现
+  `start_window_move` / `start_window_resize`，所以自绘标题栏在 Windows 上是「画得出来
+  但拖不动」。现在 `lumen-platform` 新增 `window::begin_drag/begin_resize`，
+  用 `WM_NCLBUTTONDOWN` + `HT*` 命中码把移动/缩放交回系统（含贴边吸附），
+  `lumen-ui` 在平台层能处理时不再调用 GPUI 的空实现。
 - 相关代码：`crates/lumen-ui/src/root.rs`（`title_bar` / `window_controls` / `resize_edges`）、
   `crates/lumen-app/src/main.rs`。
 

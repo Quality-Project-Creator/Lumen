@@ -45,6 +45,41 @@ def force_utf8_output() -> None:
 force_utf8_output()
 
 
+def enable_dpi_awareness() -> None:
+    """让本进程按物理像素工作。
+
+    runner 的缩放可能是 125%/150%，Python 未声明 DPI 感知时 `GetWindowRect` /
+    `SetCursorPos` 拿到的是被系统虚拟化过的坐标，点谁都差一截（首轮 Windows
+    job 里窗口拖不动、Ctrl+O 打不开都是这条链路的症状）。
+    """
+    if not IS_WINDOWS:
+        return
+    try:
+        user32 = ctypes.windll.user32
+        # -4 = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2（Win10 1703+）
+        if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except Exception:  # noqa: BLE001 - 老系统没有这个 API
+        pass
+    try:
+        shcore = ctypes.windll.shcore
+        if shcore.SetProcessDpiAwareness(2) == 0:  # PROCESS_PER_MONITOR_DPI_AWARE
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+enable_dpi_awareness()
+
+
+def log(message: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+
+
 def lumen_log_path() -> Path:
     """应用日志位置（与 `lumen_platform::env::log_dir` 保持一致）。"""
     if IS_WINDOWS:
@@ -263,6 +298,7 @@ def _find_window_macos() -> Window | None:
 
 class Input:
     def __init__(self) -> None:
+        self.target: Window | None = None
         if IS_WINDOWS:
             self.user32 = ctypes.windll.user32
             self._extra = (ctypes.c_ulong * 2)()
@@ -320,6 +356,7 @@ class Input:
 
     def click(self, x: int, y: int, count: int = 1, button: int = 1) -> None:
         if IS_WINDOWS:
+            self.ensure_foreground("点击")
             for index in range(count):
                 self._windows_mouse(x, y, 0x0002, button, clicks=index + 1)
                 self._windows_mouse(x, y, 0x0004, button, clicks=index + 1)
@@ -352,6 +389,8 @@ class Input:
             time.sleep(0.05)
 
     def drag(self, x1: int, y1: int, x2: int, y2: int, steps: int = 12) -> None:
+        if IS_WINDOWS:
+            self.ensure_foreground("拖动")
         self.move(x1, y1)
         time.sleep(0.1)
         if IS_WINDOWS:
@@ -400,6 +439,37 @@ class Input:
             time.sleep(0.02)
 
     # -- 键盘 -------------------------------------------------------------
+    def attach(self, window: Window) -> None:
+        """登记被测窗口，Windows 上用它做前台检查。"""
+        self.target = window
+
+    def ensure_foreground(self, context: str = "") -> None:
+        """Windows：确认 Lumen 是前台窗口，否则键盘会打到别的窗口上。"""
+        if not IS_WINDOWS or self.target is None:
+            return
+        user32 = self.user32
+        hwnd = self.target.handle
+        if user32.GetForegroundWindow() == hwnd:
+            return
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        if user32.GetForegroundWindow() != hwnd:
+            # 自己不在前台时 SetForegroundWindow 会被系统拒绝；
+            # 临时把自己挂到当前前台线程上才抢得过来。
+            foreground = user32.GetForegroundWindow()
+            foreground_thread = user32.GetWindowThreadProcessId(foreground, None)
+            own_thread = ctypes.windll.kernel32.GetCurrentThreadId()
+            user32.AttachThreadInput(own_thread, foreground_thread, True)
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+            user32.AttachThreadInput(own_thread, foreground_thread, False)
+        # 标题栏空白处点一下：确认窗口真的拿到焦点，又不会改变界面状态。
+        x, y = self.target.point(self.target.width // 2, 12)
+        self._windows_mouse(x, y, 0x0002, 1)
+        self._windows_mouse(x, y, 0x0004, 1)
+        time.sleep(0.1)
+        log(f"重新激活 Lumen（{context or '输入前'}）：前台={_window_title(user32.GetForegroundWindow())}")
+
     def hotkey(self, spec: str, delay: float = 0.06) -> None:
         """`ctrl+shift+1` / `alt+3` / `ctrl+a` 这样的组合键。"""
         parts = [part.strip().lower() for part in spec.split("+") if part.strip()]
@@ -408,6 +478,7 @@ class Input:
         key = parts[-1]
         modifiers = parts[:-1]
         if IS_WINDOWS:
+            self.ensure_foreground(spec)
             for modifier in modifiers:
                 self._windows_key(_windows_vk(modifier), True)
             self._windows_key(_windows_vk(key), True)
@@ -460,6 +531,7 @@ class Input:
     def type_text(self, text: str) -> None:
         """逐字符输入（ASCII 走真实键码，非 ASCII 走系统剪贴板）。"""
         if IS_WINDOWS:
+            self.ensure_foreground("输入文本")
             for char in text:
                 for is_down in (True, False):
                     self._windows_unicode_key(char, is_down)
@@ -498,8 +570,9 @@ class Input:
             flags = self.quartz.kCGEventFlagMaskShift if shift else 0
             for is_down in (True, False):
                 event = self.quartz.CGEventCreateKeyboardEvent(None, code, is_down)
-                if flags:
-                    self.quartz.CGEventSetFlags(event, flags)
+                # 必须每个事件都显式设置 flags：漏掉 shift=0 的那次会让 Shift
+                # 粘在后续字符上（首轮 macOS 把 `/Users/...` 输成 `?RUNNER?...`）。
+                self.quartz.CGEventSetFlags(event, flags)
                 self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
             time.sleep(0.012)
 
@@ -559,8 +632,13 @@ class Input:
         event = INPUT()
         event.type = 1
         event.ki.wVk = vk
-        event.ki.wScan = 0
-        event.ki.dwFlags = 0 if is_down else 0x0002
+        # GPUI 的 Windows 后端从 WM_KEYDOWN 的 lParam 高位取扫描码，
+        # 注入时必须一起给，否则真实窗口里按键名会解析不出来。
+        event.ki.wScan = self.user32.MapVirtualKeyW(vk, 0)
+        flags = 0 if is_down else 0x0002
+        if vk in _WINDOWS_EXTENDED_VK:
+            flags |= 0x0001
+        event.ki.dwFlags = flags
         self.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT))
 
     def _windows_unicode_key(self, char: str, is_down: bool) -> None:
@@ -637,6 +715,33 @@ def _mac_ascii_key(char: str) -> tuple[int, bool] | None:
     if char.isalpha() and char.isupper():
         return base[char.lower()], True
     return None
+
+
+# 需要带 KEYEVENTF_EXTENDEDKEY 的虚拟键（方向键、Home/End 等）。
+_WINDOWS_EXTENDED_VK = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E}
+
+
+def _window_title(hwnd: int) -> str:
+    """按句柄取窗口标题（用于日志与失败证据）。"""
+    if not hwnd:
+        return "<none>"
+    user32 = ctypes.windll.user32
+    length = user32.GetWindowTextLengthW(hwnd)
+    if length <= 0:
+        return "<untitled>"
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buffer, length + 1)
+    return buffer.value
+
+
+def foreground_title() -> str:
+    """当前前台窗口标题（Windows 上用于确认键盘打给了谁）。"""
+    if IS_WINDOWS:
+        try:
+            return _window_title(ctypes.windll.user32.GetForegroundWindow())
+        except Exception:  # noqa: BLE001
+            return ""
+    return ""
 
 
 def _windows_vk(key: str) -> int:
@@ -897,16 +1002,7 @@ class Recorder:
             self._thread.join(timeout=10)
             self._thread = None
         if self.process:
-            try:
-                self.process.send_signal(signal.SIGINT)
-                try:
-                    self.process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    self.process.kill()
-                    self.process.wait(timeout=5)
-            except Exception as error:  # noqa: BLE001
-                self.error = f"录像停止失败：{error}"
-            self.process = None
+            self._stop_ffmpeg()
 
         if not self._is_playable():
             if self.frames_dir.exists():
@@ -918,9 +1014,70 @@ class Recorder:
             return None
         return self.error or "录像文件为空（ffmpeg 与截图合成都失败）"
 
+    def _stop_ffmpeg(self) -> None:
+        """让 ffmpeg 正常收尾。
+
+        Windows 上 `send_signal(SIGINT)` 无效（进程不响应，继续写文件，
+        artifact 上传时 moov 还没落盘）。统一改成向 stdin 发 `q`，
+        等它自己退出；超时才 terminate / kill。
+        """
+        process = self.process
+        self.process = None
+        assert process is not None
+        try:
+            if process.stdin:
+                process.stdin.write(b"q\n")
+                process.stdin.flush()
+                process.stdin.close()
+        except Exception:  # noqa: BLE001 - 管道已断开说明进程已退出
+            pass
+        try:
+            process.wait(timeout=15)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        # `q` 没生效：先温和终止，再强杀，确保不会留下孤儿进程。
+        for action in (process.terminate, process.kill):
+            try:
+                action()
+                process.wait(timeout=10)
+                self.error = self.error or "ffmpeg 未响应 q，已强制结束（视频可能不完整）"
+                return
+            except subprocess.TimeoutExpired:
+                continue
+            except Exception as error:  # noqa: BLE001
+                self.error = f"停止录像失败：{error}"
+                return
+        self.error = self.error or "ffmpeg 无法停止"
+
     # -- 实现 -------------------------------------------------------------
     def _is_playable(self) -> bool:
-        return self.path.exists() and self.path.stat().st_size > 1024
+        """文件存在且 ffprobe 能读出视频流（缺 moov 的文件不算）。"""
+        if not self.path.exists() or self.path.stat().st_size <= 1024:
+            return False
+        ffprobe = shutil.which("ffprobe")
+        if not ffprobe:
+            return True
+        result = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+                str(self.path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            self.notes.append(f"ffprobe 判定不可播放：{result.stderr.strip()[:200]}")
+            return False
+        return True
 
     def _start_ffmpeg(self, ffmpeg: str, args: list[str]) -> None:
         command = [
@@ -941,8 +1098,9 @@ class Recorder:
         try:
             self.process = subprocess.Popen(
                 command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
+                # ffmpeg 的交互式退出靠 stdin 上的 `q`（Windows 上 SIGINT 无效）。
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
             )
             time.sleep(1.0)

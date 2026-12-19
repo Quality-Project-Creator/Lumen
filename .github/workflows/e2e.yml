@@ -51,7 +51,7 @@ jobs:
             libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
             libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libvulkan-dev libssl-dev pkg-config \
-            xvfb openbox xdotool x11-utils libxtst6 \
+            xvfb openbox xdotool x11-utils xclip libxtst6 \
             mesa-vulkan-drivers ffmpeg p7zip-full python3-venv
 
       - name: Install Windows dependencies

@@ -121,6 +121,9 @@ class Harness:
         )
         self.window = drv.wait_until(drv.find_window, 40, 0.4, "等待 Lumen 窗口")
         self.startup_rect = self.window
+        self.input.attach(self.window)
+        if drv.IS_WINDOWS:
+            drv.log(f"前台窗口：{drv.foreground_title() or '未知'}")
         self.sleep(1.2)
         self.log(f"窗口已就绪：{self.window.title} {self.window.width}x{self.window.height}")
 
@@ -182,6 +185,118 @@ class Harness:
             0.25,
             "等待回到首页（窗口标题恢复为 Lumen）",
         )
+
+    # -- 输入自检 ---------------------------------------------------------
+    def clipboard_text(self) -> str | None:
+        """读系统剪贴板（该平台没有可用工具时返回 None）。"""
+        try:
+            if drv.IS_WINDOWS:
+                result = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            elif drv.IS_MACOS:
+                result = subprocess.run(
+                    ["pbpaste"], capture_output=True, text=True, timeout=20
+                )
+            else:
+                tool = shutil.which("xclip") or shutil.which("xsel")
+                if not tool:
+                    return None
+                if tool.endswith("xclip"):
+                    result = subprocess.run(
+                        [tool, "-selection", "clipboard", "-o"],
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
+                else:
+                    result = subprocess.run(
+                        [tool, "--clipboard", "--output"],
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
+            if result.returncode != 0:
+                return None
+            return result.stdout
+        except Exception:  # noqa: BLE001 - 读不到就当作「不支持自检」
+            return None
+
+    def set_clipboard(self, text: str) -> bool:
+        """写系统剪贴板；用作「复制是否真的发生」的哨兵。"""
+        try:
+            if drv.IS_WINDOWS:
+                result = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", f"Set-Clipboard -Value '{text}'"],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            elif drv.IS_MACOS:
+                result = subprocess.run(
+                    ["pbcopy"], input=text.encode("utf-8"), timeout=20
+                )
+            else:
+                tool = shutil.which("xclip") or shutil.which("xsel")
+                if not tool:
+                    return False
+                if tool.endswith("xclip"):
+                    result = subprocess.run(
+                        [tool, "-selection", "clipboard", "-i"],
+                        input=text.encode("utf-8"),
+                        timeout=20,
+                    )
+                else:
+                    result = subprocess.run(
+                        [tool, "--clipboard", "--input"],
+                        input=text.encode("utf-8"),
+                        timeout=20,
+                    )
+            return result.returncode == 0
+        except Exception:  # noqa: BLE001
+            return False
+
+    def read_field_text(self) -> str | None:
+        """全选 + 复制当前输入框，返回读到的文本（做输入自检用）。"""
+        modifier = "cmd" if drv.IS_MACOS else "ctrl"
+        sentinel = f"LUMEN-E2E-CLIP-{time.time_ns()}"
+        for _ in range(2):
+            # 先写哨兵：如果应用没有真的复制（例如密码框禁止复制），
+            # 读回来还是哨兵值，就不会把上一次的剪贴板内容当成输入结果。
+            if not self.set_clipboard(sentinel):
+                return None
+            self.key(f"{modifier}+a")
+            self.key(f"{modifier}+c")
+            self.sleep(0.15)
+            text = self.clipboard_text()
+            if text is None:
+                return None
+            if text == sentinel:
+                return ""
+            return text
+        return None
+
+    def type_checked(self, text: str, description: str, secret: bool = False) -> None:
+        """输入文本并立刻核对，错了当场失败（不等 25s 超时）。"""
+        self.input.type_text(text)
+        self.sleep(0.1)
+        if secret:
+            # 密码框按设计禁止复制，不能（也不该）用剪贴板核对。
+            self.log(f"{description}：{'*' * len(text)}")
+            return
+        actual = self.read_field_text()
+        if actual is None:
+            self.log(f"{description}：{text}（该平台无剪贴板工具，跳过输入自检）")
+            return
+        if actual.strip() != text.strip():
+            evidence = self.screenshot(f"{self.case_name}-bad-input")
+            raise AssertionError(
+                f"{description} 输入错误：期望 {text!r}，实际 {actual!r}（证据 {evidence}）"
+            )
+        self.log(f"{description}：{text}")
 
     def shutdown(self) -> None:
         if not self.process:
@@ -282,12 +397,12 @@ class Harness:
         self.key("ctrl+o")
         self.sleep(0.4)
         self.key("ctrl+a")
-        self.type(str(path))
+        self.type_checked(str(path), "压缩包路径")
         self.key("enter")
         if password is not None:
             # 头部加密：密码面板打开即聚焦输入框，直接输入并回车。
             self.sleep(0.8)
-            self.type(password)
+            self.type_checked(password, "打开密码", secret=True)
             self.key("enter")
         if expect_failure:
             # 错误面板出现即可（失败用例不断言标题）。
@@ -309,10 +424,10 @@ class Harness:
         self.key("enter")
         self.sleep(0.5)
         self.key("ctrl+a")
-        self.type(str(destination))
+        self.type_checked(str(destination), "解压目标")
         if password is not None:
             self.key("tab")
-            self.type(password)
+            self.type_checked(password, "解压密码", secret=True)
         self.key("enter")
         self.log(f"解压到：{destination}")
 
@@ -835,13 +950,13 @@ def create_zip(h: Harness) -> str:
     h.key("ctrl+n")
     h.sleep(0.5)
     h.key("ctrl+a")
-    h.type("myzip")
+    h.type_checked("myzip", "压缩包名称")
     h.key("tab")
     h.key("ctrl+a")
-    h.type(str(source))
+    h.type_checked(str(source), "要压缩的内容")
     h.key("tab")
     h.key("ctrl+a")
-    h.type(str(destination))
+    h.type_checked(str(destination), "保存位置")
     h.key("enter")
     target = destination / "myzip.zip"
     deadline = time.time() + WAIT_CREATE_SECONDS

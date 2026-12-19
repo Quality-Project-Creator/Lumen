@@ -21,7 +21,7 @@ use lumen_core::{
     units, CompressionLevel, EntryMeta, ErrorCode, OverwritePolicy, PurposePreset, SortKey,
     TaskKind, TaskState, ViewMode,
 };
-use lumen_platform::{env, shell, shortcuts};
+use lumen_platform::{env, shell, shortcuts, window as platform_window};
 
 use crate::components::{self, Icon};
 use crate::state::{
@@ -293,7 +293,13 @@ impl LumenApp {
             .size_full()
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|_, _, window, _| window.start_window_move()),
+                cx.listener(|_, _, window, _| {
+                    // Windows 的窗口后端没有实现 start_window_move，交给平台层
+                    // 用 WM_NCLBUTTONDOWN 把移动交回系统；其余平台仍走 GPUI。
+                    if !platform_window::begin_drag() {
+                        window.start_window_move();
+                    }
+                }),
             )
             .on_click(cx.listener(|_, event: &gpui::ClickEvent, window, _| {
                 if event.click_count() >= 2 {
@@ -4223,7 +4229,12 @@ impl LumenApp {
             edges.push(
                 zone.on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(move |_, _, window, _| window.start_window_resize(edge)),
+                    cx.listener(move |_, _, window, _| {
+                        // 同上：Windows 上由平台层用 WM_NCLBUTTONDOWN + HT* 交回系统缩放。
+                        if !platform_window::begin_resize(resize_edge(edge)) {
+                            window.start_window_resize(edge);
+                        }
+                    }),
                 )
                 .into_any_element(),
             );
@@ -4415,4 +4426,18 @@ fn key_bindings() -> Vec<KeyBinding> {
 /// 面板子元素统一收集为 `AnyElement`，避免各分支返回类型互相打架。
 fn push_child(children: &mut Vec<gpui::AnyElement>, element: impl IntoElement) {
     children.push(element.into_any_element());
+}
+
+/// 把 GPUI 的缩放边映射成平台层的缩放边。
+fn resize_edge(edge: gpui::ResizeEdge) -> platform_window::ResizeEdge {
+    match edge {
+        gpui::ResizeEdge::Top => platform_window::ResizeEdge::Top,
+        gpui::ResizeEdge::Bottom => platform_window::ResizeEdge::Bottom,
+        gpui::ResizeEdge::Left => platform_window::ResizeEdge::Left,
+        gpui::ResizeEdge::Right => platform_window::ResizeEdge::Right,
+        gpui::ResizeEdge::TopLeft => platform_window::ResizeEdge::TopLeft,
+        gpui::ResizeEdge::TopRight => platform_window::ResizeEdge::TopRight,
+        gpui::ResizeEdge::BottomLeft => platform_window::ResizeEdge::BottomLeft,
+        gpui::ResizeEdge::BottomRight => platform_window::ResizeEdge::BottomRight,
+    }
 }
