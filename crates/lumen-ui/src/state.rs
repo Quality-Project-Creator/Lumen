@@ -7,7 +7,7 @@
 //! - 这里负责「发生了什么、接下来做什么」（导航、选区、面板字段、任务记录）；
 //! - `root` 只负责把状态画出来，并把点击翻译成这里的方法调用。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -18,11 +18,12 @@ use lumen_archive::{
 };
 use lumen_core::{
     archive_stem, breadcrumb, direct_children, ensure_zip_extension, folder_stats,
-    looks_like_archive, preview_kind, sanitize_archive_name, suggest_archive_name, type_label,
-    units, validate_archive_name, CompressionLevel, EntryMeta, ErrorCode, LumenError,
-    OverwritePolicy, PreviewKind, PurposePreset, Result, SortKey, SortOrder, TaskId, TaskKind,
-    TaskProgress, TaskQueue, TaskState, ViewMode,
+    looks_like_archive, preview_kind, sanitize_archive_name, sanitize_entry_path,
+    suggest_archive_name, type_label, units, validate_archive_name, CompressionLevel, EntryMeta,
+    ErrorCode, LumenError, OverwritePolicy, PreviewKind, PurposePreset, Result, SortKey, SortOrder,
+    TaskId, TaskKind, TaskProgress, TaskQueue, TaskState, ViewMode,
 };
+use tempfile::NamedTempFile;
 
 /// 预览一次最多读取的字节数（规格 6.10：文本最长 2 MB）。
 pub const PREVIEW_LIMIT: usize = 2 * 1024 * 1024;
@@ -461,12 +462,12 @@ impl CreateForm {
     pub fn overview(&self) -> Vec<(&'static str, String)> {
         let mut checked = Vec::new();
         if self.clean_macos {
-            checked.push("✓ 清理 macOS 辅助文件");
+            checked.push("清理系统隐藏文件");
         }
         if self.purpose.utf8_names() {
-            checked.push("✓ UTF-8 文件名");
+            checked.push("UTF-8 文件名");
         }
-        checked.push("✓ 采用通用 ZIP 设置");
+        checked.push("采用通用 ZIP 设置");
 
         vec![
             ("格式", "ZIP".to_string()),
@@ -537,6 +538,8 @@ pub struct OpenForm {
     pub directory: PathBuf,
     pub input: String,
     pub candidates: Vec<PathBuf>,
+    /// 同层的子文件夹（报告 §4.6：打开对话框要能列文件夹）。
+    pub folders: Vec<PathBuf>,
     pub error: Option<String>,
 }
 
@@ -546,18 +549,135 @@ impl OpenForm {
             input: directory.display().to_string(),
             directory,
             candidates: Vec::new(),
+            folders: Vec::new(),
             error: None,
         }
     }
 }
 
-/// 当前打开的浮动面板。
+/// 一个冲突项的逐项选择（报告 §3.6「询问」）。
 #[derive(Debug, Clone)]
+pub struct ConflictChoice {
+    pub path: String,
+    pub policy: OverwritePolicy,
+}
+
+/// 会在销毁时清零的密码字符串（LS-09）。
+#[derive(Default)]
+pub struct SecretString(String);
+
+impl SecretString {
+    pub fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    /// 取走内容（原缓冲区清零后交给调用方继续使用）。
+    pub fn take(&mut self) -> String {
+        std::mem::take(&mut self.0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() {
+            "SecretString()"
+        } else {
+            "SecretString(***)"
+        })
+    }
+}
+
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        lumen_core::wipe_secret(&mut self.0);
+    }
+}
+
+/// 「询问」策略下的逐项冲突面板。
+pub struct ConflictForm {
+    pub items: Vec<ConflictChoice>,
+    /// 用户已经确认过、只差冲突策略的解压参数。
+    pub options: ExtractOptions,
+    pub password: SecretString,
+    pub open_when_done: bool,
+}
+
+impl std::fmt::Debug for ConflictForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConflictForm")
+            .field("items", &self.items.len())
+            .field("password", &self.password)
+            .finish()
+    }
+}
+
+impl ConflictForm {
+    /// 全部设为同一策略（「全部替换 / 全部跳过」按钮）。
+    pub fn set_all(&mut self, policy: OverwritePolicy) {
+        for item in &mut self.items {
+            item.policy = policy;
+        }
+    }
+
+    pub fn policies(&self) -> HashMap<String, OverwritePolicy> {
+        self.items
+            .iter()
+            .map(|item| (item.path.clone(), item.policy))
+            .collect()
+    }
+}
+
+impl Sheet {
+    /// 面板打开时默认聚焦的输入框（Enter 可直接提交）。
+    pub fn primary_field(&self) -> Option<Field> {
+        match self {
+            Self::Create(_) => Some(Field::CreateName),
+            Self::Extract(_) => Some(Field::ExtractDestination),
+            Self::Password(_) => Some(Field::PasswordPrompt),
+            Self::Open(_) => Some(Field::OpenLocation),
+            Self::Conflicts(_) => None,
+        }
+    }
+
+    /// 面板内 Tab 键的循环顺序。
+    pub fn fields(&self) -> &'static [Field] {
+        match self {
+            Self::Create(_) => &[
+                Field::CreateName,
+                Field::CreateSources,
+                Field::CreateDirectory,
+            ],
+            // 只有真的需要密码时才把密码框算进 Tab 顺序，否则焦点会落到没渲染的输入框上，
+            // 之后回车/Esc 都没人处理（报告 §3.4 的同类卡死）。
+            Self::Extract(form) => {
+                if form.needs_password {
+                    &[Field::ExtractDestination, Field::ExtractPassword]
+                } else {
+                    &[Field::ExtractDestination]
+                }
+            }
+            Self::Password(_) => &[Field::PasswordPrompt],
+            Self::Open(_) => &[Field::OpenLocation],
+            Self::Conflicts(_) => &[],
+        }
+    }
+}
+
+/// 当前打开的浮动面板。
+///
+/// 刻意不实现 `Clone`：密码面板与冲突面板里存着明文密码，
+/// 复制整个 `Sheet` 会多出一份无法清零的副本（LS-09）。
+#[derive(Debug)]
 pub enum Sheet {
     Create(Box<CreateForm>),
     Extract(Box<ExtractForm>),
     Password(PasswordForm),
     Open(Box<OpenForm>),
+    Conflicts(Box<ConflictForm>),
 }
 
 /// 面板里可编辑的文本框（避免 UI 层直接持有字符串）。
@@ -569,6 +689,40 @@ pub enum Field {
     ExtractDestination,
     ExtractPassword,
     OpenLocation,
+    /// 打开头部加密压缩包时的密码框（此前误映射到解压面板，导致输入被丢弃，报告 §3.4）。
+    PasswordPrompt,
+    /// 预览加密条目时的密码框（报告 §3.6）。
+    PreviewPassword,
+}
+
+impl Field {
+    /// 密码类字段：界面只显示圆点，Debug/日志也不应出现明文。
+    pub const fn is_secret(self) -> bool {
+        matches!(
+            self,
+            Self::ExtractPassword | Self::PasswordPrompt | Self::PreviewPassword
+        )
+    }
+}
+
+/// 文本编辑状态：光标 + 全选标记（报告 §5.6）。
+///
+/// 只记录「当前聚焦的字段」，光标按 UTF-8 字符计数；输入、删除、方向键、
+/// Ctrl+A / Ctrl+V 都走这里，避免每按一个键就重建整份表单。
+#[derive(Debug, Clone, Default)]
+pub struct EditState {
+    pub field: Option<Field>,
+    pub cursor: usize,
+    /// 最近一次 Ctrl+A：下一次输入/删除会先清空整个字段。
+    pub select_all: bool,
+}
+
+impl EditState {
+    fn reset(&mut self) {
+        self.field = None;
+        self.cursor = 0;
+        self.select_all = false;
+    }
 }
 
 /// 预览覆盖层（规格 6.10）。
@@ -600,10 +754,34 @@ impl PreviewState {
     }
 }
 
+/// 打开的嵌套压缩包层级（外层）。
+///
+/// 双击内层压缩包时把当前包压栈，面包屑可回到外层（报告 §5.9）。
+pub struct ArchiveLayer {
+    pub archive: Archive,
+    /// 离开这一层时所在的目录，回来时原样恢复。
+    pub dir: String,
+    /// 若这一层本身也是嵌套解出来的临时文件，随层一起回收。
+    pub temp: Option<NamedTempFile>,
+}
+
+impl std::fmt::Debug for ArchiveLayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArchiveLayer")
+            .field("archive", &self.archive)
+            .field("dir", &self.dir)
+            .finish()
+    }
+}
+
 /// 主窗口状态（每个窗口一份）。
 #[derive(Debug)]
 pub struct AppState {
     pub archive: Option<Archive>,
+    /// 嵌套压缩包的外层栈（最外层在前）。
+    pub layers: Vec<ArchiveLayer>,
+    /// 当前压缩包若来自嵌套解包，这个临时文件必须跟状态一起存活。
+    current_temp: Option<NamedTempFile>,
     /// 当前所在目录（包内路径，根为空串）。
     pub current_dir: String,
     history: Vec<String>,
@@ -618,6 +796,10 @@ pub struct AppState {
     pub notice: Option<Notice>,
     pub error: Option<ErrorPanel>,
     pub preview: Option<PreviewState>,
+    /// 预览加密条目时用户输入的密码（销毁时清零，LS-09）。
+    pub preview_password: String,
+    /// 当前聚焦的输入框与光标（报告 §5.6）。
+    pub edit: EditState,
     /// 上次使用的解压目标（规格 6.7：目标位置记忆）。
     pub last_extract_dir: Option<PathBuf>,
     /// 上次使用的创建位置（规格 6.6：「存储位置」记住上次）。
@@ -628,6 +810,8 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             archive: None,
+            layers: Vec::new(),
+            current_temp: None,
             current_dir: String::new(),
             history: Vec::new(),
             future: Vec::new(),
@@ -641,9 +825,18 @@ impl Default for AppState {
             notice: None,
             error: None,
             preview: None,
+            preview_password: String::new(),
+            edit: EditState::default(),
             last_extract_dir: None,
             last_create_dir: None,
         }
+    }
+}
+
+/// 状态销毁时清零预览密码（LS-09）。
+impl Drop for AppState {
+    fn drop(&mut self) {
+        lumen_core::wipe_secret(&mut self.preview_password);
     }
 }
 
@@ -659,10 +852,8 @@ impl AppState {
     }
 
     pub fn with_archive(archive: Archive) -> Self {
-        let mut state = Self {
-            archive: Some(archive),
-            ..Self::default()
-        };
+        let mut state = Self::default();
+        state.archive = Some(archive);
         state.last_extract_dir = state
             .archive
             .as_ref()
@@ -690,6 +881,8 @@ impl AppState {
                 true
             }
             Err(error) => {
+                // 失败时不能留下上一个压缩包的标题/面包屑/详情/计数（报告 §3.3）。
+                self.close_archive();
                 if error.code() == ErrorCode::OpenPasswordRequired {
                     self.sheet = Some(Sheet::Password(PasswordForm::new(path)));
                 } else {
@@ -733,6 +926,8 @@ impl AppState {
 
     /// 替换当前压缩包（同一窗口打开另一个文件）。
     pub fn set_archive(&mut self, archive: Archive) {
+        self.layers.clear();
+        self.current_temp = None;
         self.archive = Some(archive);
         self.current_dir.clear();
         self.history.clear();
@@ -742,6 +937,7 @@ impl AppState {
         self.error = None;
         self.sheet = None;
         self.preview = None;
+        self.edit.reset();
         self.last_extract_dir = self
             .archive
             .as_ref()
@@ -749,13 +945,100 @@ impl AppState {
             .map(Path::to_path_buf);
     }
 
-    pub fn close_archive(&mut self) {
-        self.archive = None;
+    /// 打开内层压缩包：当前包压栈，面包屑可回退（报告 §5.9）。
+    pub fn open_nested(&mut self, archive: Archive, temp: NamedTempFile) {
+        if let Some(current) = self.archive.take() {
+            self.layers.push(ArchiveLayer {
+                archive: current,
+                dir: std::mem::take(&mut self.current_dir),
+                temp: self.current_temp.take(),
+            });
+        }
+        self.archive = Some(archive);
+        self.current_temp = Some(temp);
         self.current_dir.clear();
         self.history.clear();
         self.future.clear();
         self.selection.clear();
         self.anchor = None;
+        self.error = None;
+        self.sheet = None;
+        self.preview = None;
+        self.edit.reset();
+        self.last_extract_dir = self
+            .archive
+            .as_ref()
+            .and_then(|archive| archive.path().parent())
+            .map(Path::to_path_buf);
+    }
+
+    /// 是否处于嵌套压缩包内。
+    pub fn nested_depth(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// 面包屑根部的压缩包链（最外层 → 当前层）。
+    pub fn archive_chain(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .layers
+            .iter()
+            .map(|layer| {
+                layer
+                    .archive
+                    .path()
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "压缩包".to_string())
+            })
+            .collect();
+        if let Some(name) = self
+            .archive
+            .as_ref()
+            .and_then(|archive| archive.path().file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+        {
+            names.push(name);
+        }
+        names
+    }
+
+    /// 回到第 `depth` 层（0 = 最外层）；只在嵌套栈内回退。
+    pub fn go_to_layer(&mut self, depth: usize) -> bool {
+        if depth >= self.layers.len() {
+            return false;
+        }
+        while self.layers.len() > depth {
+            let Some(layer) = self.layers.pop() else {
+                break;
+            };
+            let old_temp = self.current_temp.take();
+            drop(old_temp);
+            self.archive = Some(layer.archive);
+            self.current_temp = layer.temp;
+            self.current_dir = layer.dir;
+        }
+        self.history.clear();
+        self.future.clear();
+        self.selection.clear();
+        self.anchor = None;
+        self.error = None;
+        self.preview = None;
+        true
+    }
+
+    /// 回到首页（关闭当前压缩包与所有外层）。
+    pub fn close_archive(&mut self) {
+        self.archive = None;
+        self.layers.clear();
+        self.current_temp = None;
+        self.current_dir.clear();
+        self.history.clear();
+        self.future.clear();
+        self.selection.clear();
+        self.anchor = None;
+        self.preview = None;
+        self.edit.reset();
+        self.preview_password.clear();
     }
 
     pub fn has_archive(&self) -> bool {
@@ -958,16 +1241,65 @@ impl AppState {
     /// 浮动条右侧状态文案（规格 5.4）。
     pub fn status_text(&self) -> String {
         let total = self.visible_entries().len();
+        let ignored = self.unsafe_entry_count();
+        let suffix = if ignored > 0 {
+            format!(" · 另有 {ignored} 个不安全条目已忽略")
+        } else {
+            String::new()
+        };
         if self.selection.is_empty() {
-            return format!("{} 个项目", units::format_count(total as u64));
+            return format!("{} 个项目{suffix}", units::format_count(total as u64));
         }
         let selected = self.selected_entries();
         let bytes: u64 = selected.iter().map(|entry| entry.size).sum();
         format!(
-            "已选 {} 项 · {}",
+            "已选 {} 项 · {}{suffix}",
             units::format_count(selected.len() as u64),
             units::format_bytes(bytes)
         )
+    }
+
+    /// 路径越界（`..`、绝对路径）的条目数量。
+    ///
+    /// 这些条目不会出现在列表里，也不会被解压（EX-03）；报告 §4.3 指出
+    /// 「列表 0 项 / 详情 4 项」的矛盾，界面统一在这里说明数量。
+    pub fn unsafe_entry_count(&self) -> usize {
+        self.archive
+            .as_ref()
+            .map(|archive| {
+                archive
+                    .entries()
+                    .iter()
+                    .filter(|entry| sanitize_entry_path(&entry.path).is_err())
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    /// 条目大小文案：单文件压缩流未声明大小时显示「—」，不再误报 0 B（报告 §4.2）。
+    pub fn size_label(&self, entry: &EntryMeta) -> String {
+        if entry.is_dir() {
+            return "—".to_string();
+        }
+        let stream_unknown = entry.size == 0
+            && self
+                .archive
+                .as_ref()
+                .map(|archive| archive.format().is_single_stream())
+                .unwrap_or(false);
+        if stream_unknown {
+            "—".to_string()
+        } else {
+            units::format_bytes(entry.size)
+        }
+    }
+
+    /// 当前压缩包是否是单文件压缩流（GZ / BZ2 / XZ）。
+    pub fn is_single_stream(&self) -> bool {
+        self.archive
+            .as_ref()
+            .map(|archive| archive.format().is_single_stream())
+            .unwrap_or(false)
     }
 
     /// 主按钮文案随选区变化（规格 8.3）。
@@ -1074,6 +1406,77 @@ impl AppState {
         Some((options, password))
     }
 
+    /// 「询问」策略的逐项冲突复核（报告 §3.6）。
+    ///
+    /// - 没有冲突：返回 `Some(options)`，调用方直接开始解压；
+    /// - 有冲突：打开逐项选择面板并返回 `None`，用户选择后走
+    ///   [`Self::confirm_conflicts`]。
+    pub fn review_extract_conflicts(
+        &mut self,
+        options: ExtractOptions,
+        password: String,
+        open_when_done: bool,
+    ) -> Option<(ExtractOptions, String)> {
+        if options.overwrite != OverwritePolicy::Ask {
+            return Some((options, password));
+        }
+        let conflicts = match &self.archive {
+            Some(archive) => lumen_archive::find_conflicts(archive, &options),
+            None => Vec::new(),
+        };
+        if conflicts.is_empty() {
+            return Some((options, password));
+        }
+        // 默认「替换」：用户已经在解压面板看到过会冲突的提示，这里给出明确默认值，
+        // 每一项仍可单独改（这正是「询问」应做的事）。
+        let items = conflicts
+            .into_iter()
+            .map(|path| ConflictChoice {
+                path,
+                policy: OverwritePolicy::Replace,
+            })
+            .collect();
+        self.sheet = Some(Sheet::Conflicts(Box::new(ConflictForm {
+            items,
+            options,
+            password: SecretString::new(password),
+            open_when_done,
+        })));
+        None
+    }
+
+    pub fn conflict_form_mut(&mut self) -> Option<&mut ConflictForm> {
+        match self.sheet.as_mut() {
+            Some(Sheet::Conflicts(form)) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// 逐项选择完成：把策略写进解压参数并返回（含密码与「完成后打开」）。
+    pub fn confirm_conflicts(&mut self) -> Option<(ExtractOptions, String, bool)> {
+        let form = match self.sheet.take() {
+            Some(Sheet::Conflicts(form)) => form,
+            other => {
+                self.sheet = other;
+                return None;
+            }
+        };
+        let ConflictForm {
+            items,
+            mut options,
+            mut password,
+            open_when_done,
+        } = *form;
+        options.overwrite = OverwritePolicy::Ask;
+        options.conflict_policies = items
+            .into_iter()
+            .map(|item| (item.path, item.policy))
+            .collect();
+        // 取走密码，避免表单销毁时再清一次同一个缓冲区。
+        let taken = password.take();
+        Some((options, taken, open_when_done))
+    }
+
     // ---- 面板：打开 ----
 
     pub fn begin_open(&mut self, directory: PathBuf) {
@@ -1104,6 +1507,12 @@ impl AppState {
                 .map(|form| &mut form.destination_input),
             Field::ExtractPassword => self.extract_form_mut().map(|form| &mut form.password),
             Field::OpenLocation => self.open_form_mut().map(|form| &mut form.input),
+            // 关键修复（报告 §3.4）：密码面板的输入属于 PasswordForm，而不是解压面板。
+            Field::PasswordPrompt => match self.sheet.as_mut() {
+                Some(Sheet::Password(form)) => Some(&mut form.input),
+                _ => None,
+            },
+            Field::PreviewPassword => Some(&mut self.preview_password),
         }
     }
 
@@ -1133,6 +1542,11 @@ impl AppState {
                 Some(Sheet::Open(form)) => Some(&form.input),
                 _ => None,
             },
+            Field::PasswordPrompt => match &self.sheet {
+                Some(Sheet::Password(form)) => Some(&form.input),
+                _ => None,
+            },
+            Field::PreviewPassword => Some(&self.preview_password),
         }
     }
 
@@ -1146,6 +1560,169 @@ impl AppState {
         if let Some(value) = self.field_mut(field) {
             value.pop();
         }
+    }
+
+    /// 聚焦一个输入框：把光标放到末尾（密码框不回显，只看圆点数量）。
+    pub fn focus_field(&mut self, field: Field) {
+        self.edit.field = Some(field);
+        self.edit.select_all = false;
+        self.edit.cursor = self
+            .field_text(field)
+            .map(|text| text.chars().count())
+            .unwrap_or(0);
+    }
+
+    /// 面板打开时应该自动聚焦的字段。
+    pub fn sheet_primary_field(&self) -> Option<Field> {
+        self.sheet.as_ref().and_then(Sheet::primary_field)
+    }
+
+    /// 当前面板包含的输入字段（按 Tab 顺序）。
+    pub fn sheet_fields(&self) -> &'static [Field] {
+        self.sheet.as_ref().map(Sheet::fields).unwrap_or(&[])
+    }
+
+    /// Tab / Shift+Tab 在当前面板的字段间循环。
+    pub fn cycle_field(&self, delta: isize) -> Option<Field> {
+        let sheet = self.sheet.as_ref()?;
+        let fields = sheet.fields();
+        if fields.is_empty() {
+            return None;
+        }
+        let current = self
+            .edit
+            .field
+            .and_then(|field| fields.iter().position(|candidate| *candidate == field));
+        let next = match current {
+            Some(index) => (index as isize + delta).rem_euclid(fields.len() as isize) as usize,
+            None => 0,
+        };
+        Some(fields[next])
+    }
+
+    /// 当前聚焦字段的字符长度。
+    pub fn edit_len(&self) -> usize {
+        self.edit
+            .field
+            .and_then(|field| self.field_text(field))
+            .map(|text| text.chars().count())
+            .unwrap_or(0)
+    }
+
+    /// 在光标处插入文本（若刚刚 Ctrl+A，则先清空）。
+    pub fn edit_insert_at_cursor(&mut self, text: &str) {
+        let Some(field) = self.edit.field else {
+            return;
+        };
+        let cursor = self.edit.cursor.min(self.edit_len());
+        let select_all = self.edit.select_all;
+        if let Some(value) = self.field_mut(field) {
+            if select_all {
+                value.clear();
+            }
+            let byte = char_to_byte(value, if select_all { 0 } else { cursor });
+            value.insert_str(byte, text);
+        }
+        self.edit.cursor = if select_all {
+            text.chars().count()
+        } else {
+            cursor + text.chars().count()
+        };
+        self.edit.select_all = false;
+    }
+
+    /// 退格：有全选时清空，否则删除光标前一个字符。
+    pub fn edit_backspace_at_cursor(&mut self) {
+        let Some(field) = self.edit.field else {
+            return;
+        };
+        if self.edit.select_all {
+            if let Some(value) = self.field_mut(field) {
+                value.clear();
+            }
+            self.edit.cursor = 0;
+            self.edit.select_all = false;
+            return;
+        }
+        let cursor = self.edit.cursor.min(self.edit_len());
+        if cursor == 0 {
+            return;
+        }
+        if let Some(value) = self.field_mut(field) {
+            let end = char_to_byte(value, cursor);
+            let start = char_to_byte(value, cursor - 1);
+            value.replace_range(start..end, "");
+        }
+        self.edit.cursor = cursor - 1;
+    }
+
+    /// Delete：删除光标后的一个字符。
+    pub fn edit_delete_forward(&mut self) {
+        let Some(field) = self.edit.field else {
+            return;
+        };
+        if self.edit.select_all {
+            self.edit_backspace_at_cursor();
+            return;
+        }
+        let cursor = self.edit.cursor.min(self.edit_len());
+        if let Some(value) = self.field_mut(field) {
+            if cursor >= value.chars().count() {
+                return;
+            }
+            let start = char_to_byte(value, cursor);
+            let end = char_to_byte(value, cursor + 1);
+            value.replace_range(start..end, "");
+        }
+    }
+
+    /// 按字符移动光标（负数为左）。
+    pub fn edit_move_cursor(&mut self, delta: isize) {
+        let len = self.edit_len();
+        let cursor = self.edit.cursor.min(len) as isize + delta;
+        self.edit.cursor = cursor.clamp(0, len as isize) as usize;
+        self.edit.select_all = false;
+    }
+
+    pub fn edit_cursor_home(&mut self) {
+        self.edit.cursor = 0;
+        self.edit.select_all = false;
+    }
+
+    pub fn edit_cursor_end(&mut self) {
+        self.edit.cursor = self.edit_len();
+        self.edit.select_all = false;
+    }
+
+    pub fn edit_select_all(&mut self) {
+        if self.edit.field.is_some() {
+            self.edit.select_all = true;
+            self.edit.cursor = self.edit_len();
+        }
+    }
+
+    /// Ctrl+Backspace：删除光标前的一个「词」（连续的非空白字符）。
+    pub fn edit_backspace_word(&mut self) {
+        let Some(field) = self.edit.field else {
+            return;
+        };
+        let cursor = self.edit.cursor.min(self.edit_len());
+        let Some(value) = self.field_mut(field) else {
+            return;
+        };
+        let chars: Vec<char> = value.chars().collect();
+        let mut start = cursor;
+        while start > 0 && chars[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        while start > 0 && !chars[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        let begin = char_to_byte(value, start);
+        let end = char_to_byte(value, cursor);
+        value.replace_range(begin..end, "");
+        self.edit.cursor = start;
+        self.edit.select_all = false;
     }
 
     // ---- 预览 ----
@@ -1212,12 +1789,16 @@ impl AppState {
     }
 
     /// 登记一个任务（真正执行由 UI 在后台完成）。
+    ///
+    /// 不再自动弹出任务面板（报告 §3.6）：面板遮住检查器且不会自动收起，
+    /// 用户需要时从顶栏「任务」打开即可。
     pub fn begin_task(
         &mut self,
         kind: TaskKind,
         title: String,
         subtitle: String,
     ) -> (TaskId, CancelToken, Arc<Mutex<JobShared>>) {
+        self.prune_tasks();
         let id = self.tasks.queue.submit(kind, title.clone());
         let state = self.tasks.queue.get(id).map(|record| record.state.clone());
         let cancel = CancelToken::new();
@@ -1235,8 +1816,23 @@ impl AppState {
             speed: None,
             message: None,
         });
-        self.tasks.visible = true;
         (id, cancel, shared)
+    }
+
+    /// 任务历史只保留最近 [`MAX_TASK_HISTORY`] 条（报告 §3.6「任务 8」无限累加）。
+    fn prune_tasks(&mut self) {
+        const MAX_TASK_HISTORY: usize = 20;
+        while self.tasks.items.len() >= MAX_TASK_HISTORY {
+            let Some(index) = self
+                .tasks
+                .items
+                .iter()
+                .position(|item| !item.state.is_active())
+            else {
+                break;
+            };
+            self.tasks.items.remove(index);
+        }
     }
 
     /// 后台进度采样 → 状态（UI 每 120ms 调一次）。
@@ -1281,20 +1877,25 @@ impl AppState {
                     )
                 };
                 if extract.has_failures() {
+                    // 报告 §3.6：失败项必须写清原因（路径 + 具体错误），不能只有一句「未能解压」。
                     let first = &extract.failed[0];
-                    self.tasks.queue.fail(
-                        id,
-                        format!("{}（{}）", summary, first.error.code().as_str()),
+                    let detail = format!(
+                        "“{}”：{}",
+                        first.path,
+                        first.error.detail().trim_end_matches('。')
                     );
+                    self.tasks.queue.fail(id, format!("{summary}。{detail}"));
                     self.notice = Some(Notice::danger(summary.clone()));
+                    self.tasks.last_summary = Some(format!("{summary}。{detail}"));
                 } else {
                     self.tasks.queue.complete(id);
                     let destination = extract.destination.clone();
                     self.notice = Some(Notice::success(summary.clone(), Some(destination)));
+                    self.tasks.last_summary = Some(summary.clone());
                 }
-                self.tasks.last_summary = Some(summary.clone());
+                let message = self.tasks.last_summary.clone();
                 if let Some(item) = self.tasks.item_mut(id) {
-                    item.message = Some(summary);
+                    item.message = message;
                 }
             }
             JobOutcome::Extracted(Err(error)) => self.record_job_error(id, error),
@@ -1446,6 +2047,16 @@ pub fn selection_summary(entries: &[&EntryMeta]) -> Vec<(&'static str, String)> 
     ]
 }
 
+/// 字符下标 → UTF-8 字节下标（越界时返回字符串长度）。
+///
+/// 光标以「字符」为单位，字符串切片以「字节」为单位；中文/emoji 下两者不等价。
+pub fn char_to_byte(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(index, _)| index)
+        .unwrap_or(text.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1469,6 +2080,77 @@ mod tests {
 
         let state = AppState::load(&zip_path).expect("load");
         (temp, state)
+    }
+
+    #[test]
+    fn sheets_expose_primary_field_and_tab_order() {
+        let (_temp, mut state) = sample_state();
+        state.sheet = Some(Sheet::Password(PasswordForm::new(PathBuf::from(
+            "/tmp/a.7z",
+        ))));
+        assert_eq!(state.sheet_primary_field(), Some(Field::PasswordPrompt));
+
+        state.sheet = Some(Sheet::Create(Box::new(CreateForm::new(
+            vec![PathBuf::from("/tmp/a.txt")],
+            PathBuf::from("/tmp"),
+        ))));
+        assert_eq!(state.sheet_primary_field(), Some(Field::CreateName));
+        state.edit.field = Some(Field::CreateName);
+        assert_eq!(state.cycle_field(1), Some(Field::CreateSources));
+        assert_eq!(state.cycle_field(-1), Some(Field::CreateDirectory));
+    }
+
+    #[test]
+    fn password_prompt_writes_into_password_sheet() {
+        // 报告 §3.4 的根因：密码框曾映射到解压面板，输入被静默丢弃。
+        let (_temp, mut state) = sample_state();
+        state.sheet = Some(Sheet::Password(PasswordForm::new(PathBuf::from(
+            "/tmp/encrypted-header.7z",
+        ))));
+        state.focus_field(Field::PasswordPrompt);
+        state.edit_insert_at_cursor("secret123");
+        assert_eq!(state.field_text(Field::PasswordPrompt), Some("secret123"));
+        let (_, taken) = state.take_password_input().expect("取走密码");
+        assert_eq!(taken, "secret123");
+    }
+
+    #[test]
+    fn text_editing_supports_cursor_select_all_and_delete() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("资料");
+        std::fs::create_dir_all(&source).expect("mkdir");
+        let mut state = AppState::new();
+        state.begin_create(vec![source], temp.path().to_path_buf());
+
+        let form = state.create_form_mut().expect("form");
+        form.name.clear();
+        state.focus_field(Field::CreateName);
+        state.edit_insert_at_cursor("abc");
+        assert_eq!(state.field_text(Field::CreateName), Some("abc"));
+        assert_eq!(state.edit.cursor, 3);
+
+        // 光标左移一位后插入：abXc。
+        state.edit_move_cursor(-1);
+        state.edit_insert_at_cursor("X");
+        assert_eq!(state.field_text(Field::CreateName), Some("abXc"));
+        assert_eq!(state.edit.cursor, 3);
+
+        // Ctrl+A 后输入会整体替换。
+        state.edit_select_all();
+        state.edit_insert_at_cursor("报告");
+        assert_eq!(state.field_text(Field::CreateName), Some("报告"));
+
+        // 退格删除一个中文字符，不会切坏 UTF-8。
+        state.edit_backspace_at_cursor();
+        assert_eq!(state.field_text(Field::CreateName), Some("报"));
+    }
+
+    #[test]
+    fn char_to_byte_handles_multibyte_text() {
+        assert_eq!(char_to_byte("abc", 2), 2);
+        assert_eq!(char_to_byte("报告", 1), 3);
+        assert_eq!(char_to_byte("报告", 9), 6);
+        assert_eq!(char_to_byte("📦x", 1), 4);
     }
 
     #[test]

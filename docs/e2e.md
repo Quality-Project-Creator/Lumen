@@ -1,0 +1,182 @@
+# Windows / macOS / Linux GUI E2E
+
+Lumen 的 E2E 不是「调用 CLI 检查返回值」，而是**用真实系统键鼠事件驱动真实窗口**，
+再对解压/创建产物做逐条目校验。目的：把 Win11 真机报告里的交互路径固化成可重复的 CI 检查。
+
+- 工作流：[`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml)
+- 脚本：`tests/e2e/`
+  - `make_data.py`：生成样本与 `manifest.json`（期望值）
+  - `e2e_driver.py`：窗口定位、SendInput / XTest / CGEvent、录屏、截图
+  - `run_e2e.py`：用例、校验、报告
+- 产物：`report/`（JSON + Markdown）、`video/`、`screenshots/`、`logs/`
+
+## 1. 三平台矩阵
+
+| 平台 | Runner | 键鼠 | 录像 | 截图 |
+| --- | --- | --- | --- | --- |
+| Windows | `windows-latest` | Win32 `SendInput`（`INPUT`/`KEYBDINPUT`，Unicode） | `ffmpeg -f gdigrab` | gdigrab / PyAutoGUI |
+| Linux | `ubuntu-latest` + Xvfb + openbox | X11 `XTestFake*`（`libXtst`） | `ffmpeg -f x11grab` | x11grab / PyAutoGUI |
+| macOS | `macos-latest` | Quartz `CGEventPost`（HID event tap） | `ffmpeg -f avfoundation` | avfoundation / PyAutoGUI |
+
+说明：
+
+- Windows 没有用 PyAutoGUI 的 `click()/write()` 作为主路径，而是直接调用
+  `SendInput`：PyAutoGUI 底层也是 SendInput，但它的 `write()` 不支持 Unicode，
+  且全局 FAILSAFE 会在鼠标移到屏幕角落时中断 CI。PyAutoGUI 仍用于截图兜底。
+- 坐标全部由「窗口左上角 + 相对偏移」换算（`Window.point(dx, dy)`），
+  不写死屏幕绝对坐标；窗口拖动/最大化后重新读取几何再计算。
+- 所有等待都是轮询（`wait_until`），失败信息包含窗口标题、几何与截图名。
+
+## 2. 覆盖范围
+
+| 用例 | 覆盖点 |
+| --- | --- |
+| `window_controls` | 默认窗口在工作区内、拖动标题栏、双击最大化、右边缘缩放 |
+| `extract_zip` | 打开 ZIP、列表视图、全量解压 |
+| `extract_7z` | 7Z 打开与解压 |
+| `extract_tar_family` | TAR / TAR.GZ / TAR.BZ2 / TAR.XZ |
+| `extract_streams` | GZ / BZ2 / XZ 单文件流（含大小显示，报告 §4.2） |
+| `empty_and_dirs` | 空包、只含空目录的包 |
+| `corrupt_and_unsupported` | 损坏包、RAR 不支持格式、错误后可恢复（报告 §3.3） |
+| `encrypted_zip` | ZipCrypto 密码解压 |
+| `header_encrypted_7z` | 头部加密 7Z 用正确密码打开（报告 §3.4） |
+| `zipslip` | 路径穿越条目被忽略、无越界写入、计数一致（报告 §4.3） |
+| `many1500` | 1500 项滚动到底、全量解压（报告 §3.2） |
+| `nested_archive` | 双击内层压缩包在应用内打开、可返回外层（报告 §5.9） |
+| `nested_dirs` | 进入子目录、Alt/⌘+↑ 返回（报告 §2.3） |
+| `views_sort_select` | 图标/列表切换、按名称/大小/时间排序、目录优先、解压所选 |
+| `preview_text_image` | 文本与图片预览 |
+| `conflict_policies` | 替换 / 保留两者 / 跳过 / 询问逐项选择（报告 §3.6） |
+| `create_zip` | 新建 ZIP 的内容、SHA256、时间戳不是 1980（报告 §4.1） |
+| `double_click_open_external` | 双击文件解压到临时目录（报告 §5.8） |
+| `exit_to_home` | Esc / Ctrl+W 回首页并可重新打开（报告 §2.3） |
+
+样本由 `make_data.py` 生成，覆盖：中文、空格、emoji 文件名、空文件、空目录、
+深层路径、1500 项、嵌套包、4 种同名策略所需的冲突文件。
+
+## 3. 校验规则（“校验所有内容”）
+
+- 每个解压用例都对目标目录做递归比对：
+  - 相对路径集合必须**完全相等**（多一个文件也算失败）；
+  - 每个文件的大小、SHA256 与 `manifest.json` 一致；
+  - 空目录必须存在；
+  - zip-slip 用例额外断言目标目录之外没有 `evil*.txt`。
+- 「解压根」自动识别：界面会按规格 6.7 智能建子文件夹（包内根目录只有一个文件夹时不建），
+  所以比对时先定位真实根（目标目录或目标目录下的一层子目录），再逐条目比对。
+- 新建 ZIP 用 Python `zipfile` 读取：条目名、内容 SHA256、时间戳年份 ≥ 2020。
+- 单文件流用例校验解压后大小与内容（覆盖报告 §4.2 的 0 B 显示问题）。
+- 冲突策略按语义校验（与解压根位置无关）：`skip` 不得出现新内容、`replace` 不得留旧内容
+  也不得出现 ` (1)` 副本、`keep_both` / `ask` 必须出现 ` (1)` 副本。
+- `7z` 只用于**生成** 7Z / 加密样本；期望值来自 Python 标准库计算出的哈希，
+  不使用任何 CLI 代替 GUI 操作。
+
+## 4. 失败与证据
+
+- 用例失败：状态记 `FAIL`，保留 traceback、最后步骤、窗口标题/几何、
+  `screenshots/<case>-failure.png`；进程继续跑后续用例，最后以退出码 1 让 CI 变红。
+- 视频：整个 job 一段 mp4（`video/e2e-<platform>.mp4`）。
+- 日志：运行结束把平台日志目录复制到 `logs/`
+  （Windows `%LOCALAPPDATA%\Lumen\logs`、macOS `~/Library/Logs/Lumen`、
+  Linux `$XDG_STATE_HOME/lumen/logs`）。
+- 报告：`report/e2e-report.json`（机器可读）+ `report/e2e-report.md`（汇总表）。
+
+## 5. macOS TCC（辅助功能 / 屏幕录制）
+
+GitHub 托管 macOS runner **不能**脚本化授予 TCC 权限。脚本会：
+
+1. 用 `AXIsProcessTrusted()` / `CGPreflightScreenCaptureAccess()` 探测；
+2. 拿不到辅助功能权限时，把全部 GUI 用例标记为 `RESTRICTED`，
+   写出 `report/RESTRICTED.md`，job 不误报成功而是明确标注受限；
+3. 给出降级方案：在自托管 runner 的「隐私与安全性 → 辅助功能 / 屏幕录制」里
+   给 Python/终端授权后重跑；Windows/Linux 仍执行完整用例。
+
+这是唯一允许“非红”的受限分支；其他平台任何失败都会让 CI 变红。
+
+## 6. 本地运行
+
+Linux（最接近 CI）：
+
+```bash
+cargo build --release --locked
+sudo apt-get install -y xvfb openbox xdotool ffmpeg p7zip-full mesa-vulkan-drivers
+Xvfb :99 -screen 0 1600x1000x24 -ac +extension RANDR &
+DISPLAY=:99 openbox &
+python3 -m venv .venv-e2e
+.venv-e2e/bin/pip install pillow
+DISPLAY=:99 E2E_SCREEN=1600x1000 \
+  VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  .venv-e2e/bin/python tests/e2e/run_e2e.py \
+  --exe target/release/lumen --artifacts artifacts/e2e
+```
+
+- `E2E_SCREEN=宽x高`：无头环境的 `xrandr` 输出不一定可靠，显式告知屏幕尺寸；
+- `VK_ICD_FILENAMES`：无 GPU 时用 Mesa 的软件 Vulkan（lavapipe），否则 GPUI 起不来窗口；
+- 没有窗口管理器时也能跑，但「最大化/缩放」断言会显式跳过并在报告里记录。
+
+Windows（管理员 PowerShell 安装 7zip/ffmpeg 后）：
+
+```powershell
+cargo build --release --locked
+python -m pip install pyautogui pillow
+python tests/e2e/run_e2e.py --exe target\release\lumen.exe --artifacts artifacts\e2e
+```
+
+macOS：
+
+```bash
+brew install p7zip ffmpeg
+python3 -m venv .venv-e2e
+.venv-e2e/bin/pip install pyautogui pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
+caffeinate -dimsu .venv-e2e/bin/python tests/e2e/run_e2e.py \
+  --exe target/release/lumen --artifacts artifacts/e2e
+```
+
+只跑某个用例：`--only extract_zip,create_zip`。
+
+## 7. CI 迭代调试设计
+
+Windows/macOS runner 无法在本地预演，因此脚本按“可在 CI 里迭代”设计：
+
+- 每一步都有带时间戳的日志（stdout 实时 flush），失败能定位到具体动作；
+- 每个用例独立：失败不中断后续用例，报告里逐条列出；
+- 等待全部带超时与描述（例如“等待解压产物 …”），超时会带最后错误；
+- 失败必留截图 + 窗口标题；报告/视频/日志全部作为 artifact 上传；
+- 需要新依赖时在工作流内安装（7zip、ffmpeg、xdotool、openbox、pyobjc）。
+
+建议在分支保护里把 `gui-e2e (windows-latest)` 设为 required check；
+Linux/macOS 可先设为非阻断（macOS 受 TCC 限制），稳定后再全部设为 required。
+
+### 本地/提交前验证记录
+
+Linux（Xvfb 1600×1000 + openbox + lavapipe，`cargo build --release`）：
+
+```
+window_controls PASS   extract_zip PASS   extract_7z PASS   extract_tar_family PASS
+extract_streams PASS   empty_and_dirs PASS   corrupt_and_unsupported PASS
+encrypted_zip PASS   header_encrypted_7z PASS   zipslip PASS   many1500 PASS
+nested_archive PASS   nested_dirs PASS   views_sort_select PASS
+preview_text_image PASS   conflict_policies PASS   create_zip PASS
+double_click_open_external PASS   exit_to_home PASS
+汇总：PASS 19 / FAIL 0 / SKIP 0 / RESTRICTED 0（含 mp4 录像与逐用例截图）
+```
+
+Windows / macOS 由本工作流在托管 runner 上首次执行；前 3 次运行可能需要根据
+runner 的实际分辨率/权限调整环境变量（见「已知限制」），这些都由报告里的
+失败原因与截图直接定位。
+
+## 8. 已知限制
+
+- Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
+  输入可能被丢弃；CI 的普通用户会话不受影响。
+- Linux 的窗口后端（`gpui_platform_linux`）没有实现最小化/最大化，只有移动与缩放：
+  应用在 Linux 上只绘制关闭键，`window_controls` 对「双击最大化」做能力探测后
+  显式跳过并写进步骤日志（不算通过）。
+- Linux 的窗口原点用 `XTranslateCoordinates` 取（`xdotool getwindowgeometry` 的 Y
+  带窗口装饰偏移，openbox 下差 24px，直接用会把点击整体下移一行）。
+- Linux 的按键名要按 X11 keysym 映射（`enter` → `Return` 等）；否则
+  `XStringToKeysym("enter")` 返回 NoSymbol，事件到应用里变成 `nosymbol`，回车失效。
+- macOS 的 `avfoundation` 设备编号在不同 runner 上可能不同；录像失败会在
+  `video_error` 里说明，但不会掩盖键鼠用例的失败。
+- 自动化用键盘优先（Ctrl+O / Ctrl+N / Enter / Tab / Alt+方向），
+  只有列表行选择、窗口拖动等必须用鼠标；UI 布局大改时只需更新 `run_e2e.py`
+  顶部的尺寸常量（标题栏 52 / 面包屑 40 / 表头 28 / 行高 32）。

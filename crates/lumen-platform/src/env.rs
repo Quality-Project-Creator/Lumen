@@ -33,6 +33,25 @@ pub fn default_create_dir() -> PathBuf {
     downloads_dir()
 }
 
+/// 日志目录：Windows `%LOCALAPPDATA%\Lumen\logs`、macOS `~/Library/Logs/Lumen`、
+/// Linux `$XDG_STATE_HOME/lumen/logs`（报告 §5.1：发布版不再弹控制台，日志写文件）。
+pub fn log_dir() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        return dirs::data_local_dir()
+            .unwrap_or_else(|| home_dir().join("AppData").join("Local"))
+            .join("Lumen")
+            .join("logs");
+    }
+    if cfg!(target_os = "macos") {
+        return home_dir().join("Library").join("Logs").join("Lumen");
+    }
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".local").join("state"))
+        .join("lumen")
+        .join("logs")
+}
+
 /// 解压默认目标（规格 6.7：首次为「压缩包所在文件夹」）。
 pub fn default_extract_dir(archive_path: &Path) -> PathBuf {
     archive_path
@@ -79,31 +98,63 @@ pub fn quick_locations(archive_dir: Option<&Path>) -> Vec<QuickLocation> {
 ///
 /// 只做一次浅扫描，按名称排序，限制条数避免大目录卡顿。
 pub fn list_archives(dir: &Path, limit: usize) -> Vec<PathBuf> {
+    list_directory(dir, limit).archives
+}
+
+/// 打开面板里的一层目录内容：文件夹 + 可识别的压缩包（报告 §4.6）。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DirListing {
+    pub dirs: Vec<PathBuf>,
+    pub archives: Vec<PathBuf>,
+}
+
+/// 列出目录下的子文件夹与压缩包文件，均按名称升序、各自截断到 `limit`。
+pub fn list_directory(dir: &Path, limit: usize) -> DirListing {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+        return DirListing::default();
     };
-    let mut found: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry
-                .file_type()
-                .map(|kind| kind.is_file())
-                .unwrap_or(false)
-        })
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
+    let mut dirs = Vec::new();
+    let mut archives = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            // 跳过隐藏目录，避免打开面板被 .git 之类的目录淹没。
+            let hidden = entry.file_name().to_string_lossy().starts_with('.');
+            if !hidden {
+                dirs.push(path);
+            }
+        } else if kind.is_file()
+            && path
+                .file_name()
                 .map(|name| looks_like_archive(&name.to_string_lossy()))
                 .unwrap_or(false)
-        })
-        .collect();
-    found.sort_by_key(|path| {
-        path.file_name()
+        {
+            archives.push(path);
+        }
+    }
+    let by_name = |a: &PathBuf, b: &PathBuf| {
+        a.file_name()
             .map(|name| name.to_string_lossy().to_lowercase())
             .unwrap_or_default()
-    });
-    found.truncate(limit);
-    found
+            .cmp(
+                &b.file_name()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+                    .unwrap_or_default(),
+            )
+    };
+    dirs.sort_by(by_name);
+    archives.sort_by(by_name);
+    dirs.truncate(limit);
+    archives.truncate(limit);
+    DirListing { dirs, archives }
+}
+
+/// 上一级目录（根目录返回 `None`）。
+pub fn parent_dir(dir: &Path) -> Option<PathBuf> {
+    dir.parent().map(Path::to_path_buf)
 }
 
 #[cfg(test)]

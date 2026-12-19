@@ -6,6 +6,7 @@
 //! - [`root`]：把状态渲染成元素，并把点击/按键翻译成状态变更与后台任务；
 //! - [`components`]：无状态的视觉零件（键帽、按钮、属性行、进度条）。
 
+pub mod animation;
 pub mod components;
 pub mod root;
 pub mod state;

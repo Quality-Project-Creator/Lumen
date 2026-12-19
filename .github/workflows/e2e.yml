@@ -1,0 +1,143 @@
+name: e2e
+
+# 真机 GUI E2E：Windows SendInput / Linux Xvfb+XTest / macOS CGEvent。
+# 失败会让 workflow 变红；macOS 若拿不到 TCC 权限会输出 RESTRICTED 报告（不静默跳过）。
+# 设计说明见 docs/e2e.md；脚本在 tests/e2e/。
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gui-e2e:
+    name: gui-e2e (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-${{ matrix.os }}
+
+      # 构建依赖与 ci.yml 保持一致；另外还要 Xvfb/XTest/ffmpeg/7z 这些 E2E 运行时依赖。
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libvulkan-dev libssl-dev pkg-config \
+            xvfb openbox xdotool x11-utils libxtst6 \
+            mesa-vulkan-drivers ffmpeg p7zip-full python3-venv
+
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install 7zip ffmpeg -y --no-progress
+          python -m pip install --upgrade pip
+          python -m pip install pyautogui pillow
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install p7zip ffmpeg
+          python3 -m venv .venv-e2e
+          .venv-e2e/bin/pip install --upgrade pip
+          .venv-e2e/bin/pip install pyautogui pillow \
+            pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
+
+      - name: Install Linux Python dependencies
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv .venv-e2e
+          .venv-e2e/bin/pip install --upgrade pip
+          .venv-e2e/bin/pip install pillow
+
+      - name: Build release
+        run: cargo build --workspace --release --locked
+
+      - name: Probe macOS TCC permissions
+        if: runner.os == 'macOS'
+        env:
+          PYTHONPATH: tests/e2e
+        run: |
+          .venv-e2e/bin/python - <<'PY'
+          import json
+          import e2e_driver
+          print(json.dumps(e2e_driver.permission_report(), ensure_ascii=False))
+          PY
+
+      # 软件 Vulkan（lavapipe）让 GPUI 在无 GPU 的 runner 上也能出窗口；
+      # 屏幕尺寸显式告知脚本，避免 xrandr 解析差异导致坐标错位。
+      - name: Run GUI E2E (Linux, Xvfb + XTest)
+        if: runner.os == 'Linux'
+        env:
+          DISPLAY: ":99"
+          E2E_SCREEN: 1920x1080
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 -ac +extension RANDR &
+          sleep 2
+          openbox &
+          sleep 1
+          .venv-e2e/bin/python tests/e2e/run_e2e.py \
+            --exe target/release/lumen \
+            --artifacts artifacts/e2e
+
+      - name: Run GUI E2E (Windows, SendInput)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/e2e | Out-Null
+          python tests/e2e/run_e2e.py --exe target/release/lumen.exe --artifacts artifacts/e2e
+
+      - name: Run GUI E2E (macOS, CGEvent)
+        if: runner.os == 'macOS'
+        run: |
+          caffeinate -dimsu .venv-e2e/bin/python tests/e2e/run_e2e.py \
+            --exe target/release/lumen \
+            --artifacts artifacts/e2e
+
+      - name: Upload report, video, screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ runner.os }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            artifacts/e2e/report/**
+            artifacts/e2e/video/**
+            artifacts/e2e/screenshots/**
+            artifacts/e2e/logs/**
+
+      - name: Print report summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f artifacts/e2e/report/e2e-report.md ]; then
+            cat artifacts/e2e/report/e2e-report.md
+          else
+            echo "::warning::E2E 报告缺失（进程可能未启动）"
+          fi
