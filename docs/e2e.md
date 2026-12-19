@@ -280,3 +280,41 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 - 自动化用键盘优先（Ctrl+O / Ctrl+N / Enter / Tab / Alt+方向），
   只有列表行选择、窗口拖动等必须用鼠标；UI 布局大改时只需更新 `run_e2e.py`
   顶部的尺寸常量（标题栏 52 / 面包屑 40 / 表头 28 / 行高 32）。
+
+## 16. 当前结果与 artifact 结构（v0.1.0-beta.2）
+
+三平台最近一轮 GUI E2E：**Windows 19/19、macOS 19/19、Linux 19/19**，
+录像（`ffprobe` 可播放）与截图均随 artifact 上传，常规 CI 11/11 全绿。
+
+| 平台 | 用例 | 结果 | 备注 |
+| --- | --- | --- | --- |
+| Windows `windows-latest` | 19 | 19 PASS | `SendInput` 40 B 联合体；`gdigrab` 录像；`window_controls` 4 项全通过 |
+| macOS `macos-latest` | 19 | 19 PASS | `CGEventPost` 真实键码；`screencapture` 抓帧合成录像 |
+| Linux `ubuntu-latest`（Xvfb + openbox） | 19 | 19 PASS | `XTestFake*`；`x11grab` 录像；双击最大化按已知差异显式跳过 |
+
+每个平台的 artifact 是**整个 `artifacts/e2e/` 目录**（`if-no-files-found: ignore`，
+任一子目录为空也不会漏掉其它目录）：
+
+```text
+artifacts/e2e/
+├── report/
+│   ├── e2e-report.json      # 每个用例的状态、耗时、步骤、窗口几何、截图清单
+│   └── e2e-report.md        # 人读的汇总表（CI 末尾直接 cat）
+├── video/
+│   └── e2e-<platform>.mp4   # 全程录像（ffprobe 校验可播放，失败走截图兜底）
+├── screenshots/             # 启动、探针标注图、每个关键步骤、失败证据
+├── logs/
+│   └── lumen.log            # 应用日志（含按键/窗口消息/快捷键命中等探针行）
+├── data/                    # 样本与 manifest.json（期望值 oracle）
+└── work/                     # 各用例的解压/创建产物（用于复现校验失败）
+```
+
+报告里额外的诊断字段（排查时先看这几个）：
+
+- `input_probe.key_logged` / `input_probe.shortcut_logged`：按键与 **快捷键**是否
+  真的被应用处理（后者依赖应用侧的 `快捷键命中 ctrl+o` 日志）。
+- `input_probe.window_responding`：`SendMessageTimeoutW(WM_NULL)` 是否应答，
+  用来区分「应用卡死」与「注入失败」。
+- `screenshot_errors`：截图各手段的失败原因（为空说明截图链路正常）。
+- `cases[].window` / `cases[].steps`：失败时的窗口几何与逐步日志。
+

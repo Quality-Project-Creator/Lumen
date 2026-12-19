@@ -6,9 +6,10 @@
 - 技术栈：Rust + GPUI
 - 原则：不重复造轮子（压缩/解压复用成熟 crate）、本地优先、安全默认、完全免费
 
-> 当前状态：**v0.1.0-beta**（tag `v0.1.0-beta`）。MVP 闭环为「打开 → 浏览 → 解压 → 创建 ZIP」，
+> 当前状态：**v0.1.0-beta.2**（未打 tag）。MVP 闭环为「打开 → 浏览 → 解压 → 创建 ZIP」，
 > 界面按《Lumen 产品原型规格 v0.1》的布局与令牌搭建；RAR、Mini 窗口、7Z 创建、加密创建、分卷按版本排期。
-> 变更记录见 [CHANGELOG.md](CHANGELOG.md)，本版发布说明见 [docs/release-notes-v0.1.0-beta.md](docs/release-notes-v0.1.0-beta.md)。
+> 本版修完 Win11 真机报告全部条目，并把三平台 GUI E2E 接进 CI（Windows / macOS / Linux 各 19/19）。
+> 变更记录见 [CHANGELOG.md](CHANGELOG.md)，本版发布说明见 [docs/release-notes-v0.1.0-beta.2.md](docs/release-notes-v0.1.0-beta.2.md)。
 
 ## 快速开始
 
@@ -78,7 +79,10 @@ docs/adr/               技术决策记录
 - [架构设计](docs/architecture.md)
 - [技术决策记录](docs/adr/README.md)
 - [更新日志](CHANGELOG.md)
+- [v0.1.0-beta.2 发布说明](docs/release-notes-v0.1.0-beta.2.md)
 - [v0.1.0-beta 发布说明](docs/release-notes-v0.1.0-beta.md)
+- [GUI E2E（三平台）](docs/e2e.md)
+- [Win11 真机报告修复对照](docs/win11-report-fixes.md)
 - [开发规范](CONTRIBUTING.md)
 
 ## 许可证
