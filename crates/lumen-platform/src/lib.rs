@@ -10,3 +10,4 @@ pub mod env;
 pub mod integration;
 pub mod shell;
 pub mod shortcuts;
+pub mod window;

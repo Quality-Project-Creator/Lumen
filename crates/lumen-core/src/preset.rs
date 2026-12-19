@@ -96,9 +96,12 @@ impl PurposePreset {
         }
     }
 
-    /// 清理 `__MACOSX/`、`.DS_Store` 等 macOS 辅助文件。
+    /// 清理 `__MACOSX/`、`.DS_Store` 等系统辅助文件。
+    ///
+    /// 默认关闭（报告 §5.4）：竞品的 macOS 专属清理不该在 Windows / Linux 上默认勾选，
+    /// 需要时由用户在「高级选项」里显式打开。
     pub const fn clean_macos_metadata(self) -> bool {
-        matches!(self, Self::Share | Self::Windows)
+        false
     }
 
     /// 强制 UTF-8 文件名标记（Windows 用户预设需要）。
@@ -118,8 +121,9 @@ mod tests {
     }
 
     #[test]
-    fn share_preset_cleans_macos_metadata() {
-        assert!(PurposePreset::Share.clean_macos_metadata());
+    fn cleanup_defaults_to_off_on_every_preset() {
+        assert!(!PurposePreset::Share.clean_macos_metadata());
+        assert!(!PurposePreset::Windows.clean_macos_metadata());
         assert!(!PurposePreset::Smallest.clean_macos_metadata());
     }
 

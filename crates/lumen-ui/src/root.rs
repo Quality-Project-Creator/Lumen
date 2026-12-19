@@ -12,17 +12,18 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, Context, Div, ExternalPaths, FocusHandle, IntoElement, KeyBinding,
-    KeyDownEvent, Render, Window,
+    div, px, uniform_list, AnimationExt, Bounds, Context, Div, ElementInputHandler,
+    EntityInputHandler, ExternalPaths, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, Pixels,
+    Render, UTF16Selection, Window,
 };
 use lumen_archive::{create_zip, extract_archive, Archive, OpenOptions};
 use lumen_core::{
     units, CompressionLevel, EntryMeta, ErrorCode, OverwritePolicy, PurposePreset, SortKey,
     TaskKind, TaskState, ViewMode,
 };
-use lumen_platform::{env, shell, shortcuts};
+use lumen_platform::{env, shell, shortcuts, window as platform_window};
 
-use crate::components;
+use crate::components::{self, Icon};
 use crate::state::{
     self, AppState, CreateForm, Field, JobOutcome, JobShared, Notice, NoticeKind, OpenForm,
     PasswordForm, Sheet, PREVIEW_LIMIT,
@@ -44,7 +45,17 @@ gpui::actions!(
         SelectAllEntries,
         GoUpAction,
         GoBackAction,
-        GoForwardAction
+        GoForwardAction,
+        CloseArchive,
+        GoHomeAction,
+        SortByName,
+        SortBySize,
+        SortByModified,
+        ToggleFoldersFirst,
+        PolicyAsk,
+        PolicyReplace,
+        PolicyKeepBoth,
+        PolicySkip
     ]
 );
 
@@ -53,6 +64,9 @@ const PROGRESS_TICK: Duration = Duration::from_millis(120);
 
 /// 图片预览允许读取的最大字节数（32 MiB）：超过则提示解压后打开。
 const IMAGE_PREVIEW_LIMIT: usize = 32 * 1024 * 1024;
+
+/// 应用内打开内层压缩包时允许物化的最大字节数（512 MiB）。
+const NESTED_ARCHIVE_LIMIT: usize = 512 * 1024 * 1024;
 
 /// 主窗口视图。
 pub struct LumenApp {
@@ -67,6 +81,10 @@ pub struct LumenApp {
     extract_dir_focus: FocusHandle,
     extract_password_focus: FocusHandle,
     open_focus: FocusHandle,
+    password_prompt_focus: FocusHandle,
+    preview_password_focus: FocusHandle,
+    /// 上一次同步给窗口系统的标题，避免每帧重复设置。
+    window_title: String,
 }
 
 impl LumenApp {
@@ -83,6 +101,9 @@ impl LumenApp {
             extract_dir_focus: cx.focus_handle(),
             extract_password_focus: cx.focus_handle(),
             open_focus: cx.focus_handle(),
+            password_prompt_focus: cx.focus_handle(),
+            preview_password_focus: cx.focus_handle(),
+            window_title: "Lumen".to_string(),
         };
         if let Some(path) = initial {
             // 打开也可能很慢（深路径、.tar.xz 物化），一律放后台，窗口先出来（LS-02/LS-03）。
@@ -94,6 +115,7 @@ impl LumenApp {
     /// 在后台线程打开压缩包，避免解析过程冻结界面。
     fn open_path_in_background(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.state.close_sheet();
+        tracing::info!(archive = ?path.file_name(), "开始打开压缩包");
         cx.spawn(async move |this, cx| {
             let for_open = path.clone();
             let task = cx
@@ -101,11 +123,31 @@ impl LumenApp {
                 .spawn(async move { Archive::open(&for_open) });
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.state.apply_open_result(path, result);
+                let opened = this.state.apply_open_result(path.clone(), result);
+                if opened {
+                    tracing::info!(archive = ?path.file_name(), "压缩包已打开");
+                } else {
+                    // 打开失败的原因必须能进日志：无头环境看不到界面文字。
+                    let code = this.state.error.as_ref().map(|panel| panel.code);
+                    tracing::warn!(archive = ?path.file_name(), code = ?code, "打开压缩包失败");
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// 窗口标题：`Lumen` / `Lumen — outer.zip › inner.zip`。
+    fn desired_window_title(&self) -> String {
+        let mut parts = self.state.archive_chain();
+        let dir = self.state.current_dir.clone();
+        if parts.is_empty() {
+            return "Lumen".to_string();
+        }
+        if !dir.is_empty() {
+            parts.push(dir.trim_end_matches('/').to_string());
+        }
+        format!("Lumen — {}", parts.join(" › "))
     }
 
     pub fn state(&self) -> &AppState {
@@ -120,6 +162,8 @@ impl LumenApp {
             Field::ExtractDestination => &self.extract_dir_focus,
             Field::ExtractPassword => &self.extract_password_focus,
             Field::OpenLocation => &self.open_focus,
+            Field::PasswordPrompt => &self.password_prompt_focus,
+            Field::PreviewPassword => &self.preview_password_focus,
         }
     }
 
@@ -130,26 +174,56 @@ impl LumenApp {
             || self.extract_dir_focus.is_focused(window)
             || self.extract_password_focus.is_focused(window)
             || self.open_focus.is_focused(window)
+            || self.password_prompt_focus.is_focused(window)
+            || self.preview_password_focus.is_focused(window)
+    }
+
+    /// 焦点是否落在「当前面板里真实渲染出来的」输入框上。
+    ///
+    /// 面板切换（打开 → 密码 → 解压）时焦点可能停在上一张面板的输入框上，
+    /// 那种情况下回车必须由面板默认动作处理，否则界面会卡住没有反应（报告 §3.4）。
+    fn field_focused(&self, window: &Window) -> bool {
+        self.state
+            .edit
+            .field
+            .filter(|field| self.state.sheet_fields().contains(field))
+            .is_some_and(|field| self.focus_for(field).is_focused(window))
     }
 
     // ---- 标题栏与命令栏 ----
 
     fn title_bar(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let title = self.state.archive_name();
         let has_archive = self.state.has_archive();
+        let chain = self.state.archive_chain();
+        let title = if chain.is_empty() {
+            "Lumen".to_string()
+        } else {
+            chain.join(" › ")
+        };
 
-        let mut left = div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
+        let mut left = div().flex().items_center().gap(px(8.0));
+        if has_archive {
+            left = left.child(
+                div()
+                    .id("go-home")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(30.0))
+                    .rounded(px(sizes::RADIUS_CONTROL))
+                    .hover(|this| this.bg(theme.fill_hover()))
+                    .child(components::icon(Icon::Home, theme.secondary_text(), 16.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.close_archive();
+                        cx.notify();
+                    })),
+            );
+        }
+        left = left
+            .child(components::icon(Icon::Archive, theme.accent(), 18.0))
             .child(
                 div()
-                    .text_size(px(16.0))
-                    .child(if has_archive { "📦" } else { "🗂" }),
-            )
-            .child(
-                div()
-                    .max_w(px(320.0))
+                    .max_w(px(360.0))
                     .truncate()
                     .text_size(px(15.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -157,7 +231,7 @@ impl LumenApp {
                     .child(title),
             );
         if self.state.archive_encrypted() {
-            left = left.child(div().text_size(px(12.0)).child("🔒"));
+            left = left.child(components::icon(Icon::Lock, theme.warning(), 13.0));
         }
 
         let mut right = div().flex().items_center().gap(px(8.0));
@@ -208,15 +282,99 @@ impl LumenApp {
                 );
         }
 
+        right = right.child(self.window_controls(theme, cx));
+
+        // 拖动区铺满标题栏，位于内容之下：按在空白处可以拖动窗口，双击最大化（报告 §2.1）。
+        let drag_region = div()
+            .id("titlebar-drag")
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|_, event: &gpui::MouseDownEvent, window, cx| {
+                    // 双击的第二次按下不启动拖动：Windows 上拖动走
+                    // `WM_NCLBUTTONDOWN` 的模态循环，重入会互相等待鼠标抬起，
+                    // 主线程再也回不到消息循环（第五轮 Windows 整轮卡死）。
+                    if event.click_count >= 2 {
+                        return;
+                    }
+                    tracing::debug!("标题栏按下（拖动命中区）");
+                    // 点标题栏不该把键盘焦点从根视图上带走：否则拖完窗口后
+                    // 普通字符键就没有接收者了（全局快捷键仍能工作，容易误判）。
+                    cx.focus_self(window);
+                    // Windows 的窗口后端没有实现 start_window_move，交给平台层
+                    // 用 WM_NCLBUTTONDOWN 把移动交回系统；其余平台仍走 GPUI。
+                    if !platform_window::begin_drag() {
+                        window.start_window_move();
+                    }
+                }),
+            )
+            .on_click(cx.listener(|_, event: &gpui::ClickEvent, window, _| {
+                if event.click_count() >= 2 {
+                    // GPUI 的 zoom_window 只能最大化（已最大化时是空操作），
+                    // 双击要的是「最大化 / 还原」切换（报告 §2.1）。
+                    if !platform_window::toggle_maximize() {
+                        window.zoom_window();
+                    }
+                    tracing::debug!("双击标题栏（切换最大化）");
+                }
+            }));
+
         div()
+            .relative()
             .flex()
             .items_center()
             .justify_between()
             .h(px(sizes::TITLE_BAR_HEIGHT))
-            .px(px(16.0))
+            .px(px(12.0))
             .bg(theme.chrome())
+            .child(drag_region)
             .child(left)
             .child(right)
+    }
+
+    /// 自绘窗口三键（Windows / Linux）。
+    ///
+    /// macOS 由系统提供红黄绿按钮，这里不再重复画（报告 §2.1）。
+    ///
+    /// Linux 的窗口后端只实现了「移动 / 缩放」，最小化与最大化需要窗口管理器配合
+    /// （`gpui_platform_linux` 未实现 `minimize_window` / `zoom_window`）。
+    /// 所以 Linux 只画关闭键——那边有原生标题栏提供另外两个键，避免画出点了没反应的按钮。
+    fn window_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let mut controls = div().flex().items_center().gap(px(2.0));
+        if cfg!(target_os = "macos") {
+            return controls;
+        }
+        let button = |kind: Icon| {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(32.0))
+                .rounded(px(6.0))
+                .hover(|this| this.bg(theme.fill_hover()))
+                .child(components::icon(kind, theme.secondary_text(), 14.0))
+        };
+        if cfg!(not(target_os = "linux")) {
+            controls = controls
+                .child(
+                    button(Icon::Minimize)
+                        .id("window-minimize")
+                        .on_click(cx.listener(|_, _, window, _| window.minimize_window())),
+                )
+                .child(
+                    button(Icon::Maximize)
+                        .id("window-maximize")
+                        .on_click(cx.listener(|_, _, window, _| window.zoom_window())),
+                );
+        }
+        controls.child(
+            button(Icon::Close)
+                .id("window-close")
+                .on_click(cx.listener(|_, _, window, _| window.remove_window())),
+        )
     }
 
     fn inspector_toggle(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -262,34 +420,63 @@ impl LumenApp {
 
     fn breadcrumb(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let crumbs = self.state.crumbs();
-        let last_index = crumbs.len().saturating_sub(1);
-        let archive_name = self.state.archive_name();
+        let last_crumb = crumbs.len().saturating_sub(1);
+        let chain = self.state.archive_chain();
+        let chain_last = chain.len().saturating_sub(1);
         let _ = window;
 
-        let chips = crumbs.into_iter().enumerate().map(|(index, crumb)| {
-            let label = if index == 0 {
-                archive_name.clone()
-            } else {
-                crumb.rsplit('/').next().unwrap_or(&crumb).to_string()
-            };
+        let mut chips: Vec<gpui::AnyElement> = Vec::new();
+        // 压缩包层级：outer.zip › inner.zip（报告 §5.9）。
+        for (depth, name) in chain.iter().enumerate() {
+            let current = depth == chain_last && self.state.current_dir.is_empty();
+            chips.push(
+                components::crumb_chip(name.clone(), current, theme)
+                    .id(("layer", depth))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.state.go_to_layer(depth) {
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if !chain.is_empty() && crumbs.len() > 1 {
+            chips.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(components::icon(
+                        Icon::ChevronRight,
+                        theme.tertiary_text(),
+                        12.0,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        // 包内目录：根目录由压缩包芯片代表，这里只画子目录。
+        for (index, crumb) in crumbs.iter().enumerate().skip(1) {
+            let label = crumb.rsplit('/').next().unwrap_or(crumb).to_string();
             let target = crumb.clone();
-            components::crumb_chip(label, index == last_index, theme)
-                .id(("crumb", index))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.state.navigate_to(&target);
-                    cx.notify();
-                }))
-        });
+            chips.push(
+                components::crumb_chip(label, index == last_crumb, theme)
+                    .id(("crumb", index))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.navigate_to(&target);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
 
-        let nav = |id: &'static str, glyph: &'static str, enabled: bool| {
-            let mut button = components::icon_button(glyph, theme).id(id);
+        let nav = |id: &'static str, kind: Icon, enabled: bool| {
+            let mut button = components::icon_button_kind(kind, theme).id(id);
             if !enabled {
                 button = button.opacity(0.3);
             }
             button
         };
 
-        let mut up_button = nav("go-up", "↑", self.state.has_archive());
+        let mut up_button = nav("go-up", Icon::ChevronUp, self.state.has_archive());
         if self.state.has_archive() {
             up_button = up_button.on_click(cx.listener(|this, _, _, cx| {
                 this.state.go_up();
@@ -297,7 +484,7 @@ impl LumenApp {
             }));
         }
 
-        let mut back_button = nav("go-back", "‹", self.state.can_go_back());
+        let mut back_button = nav("go-back", Icon::ChevronLeft, self.state.can_go_back());
         if self.state.can_go_back() {
             back_button = back_button.on_click(cx.listener(|this, _, _, cx| {
                 this.state.go_back();
@@ -305,7 +492,11 @@ impl LumenApp {
             }));
         }
 
-        let mut forward_button = nav("go-forward", "›", self.state.can_go_forward());
+        let mut forward_button = nav(
+            "go-forward",
+            Icon::ChevronRight,
+            self.state.can_go_forward(),
+        );
         if self.state.can_go_forward() {
             forward_button = forward_button.on_click(cx.listener(|this, _, _, cx| {
                 this.state.go_forward();
@@ -371,19 +562,33 @@ impl LumenApp {
             .overflow_hidden()
             .child(
                 div()
+                    .id("content-area")
                     .flex()
                     .flex_1()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .relative()
                     .child(content)
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(sizes::FLOATING_BAR_INSET))
-                            .right(px(sizes::FLOATING_BAR_INSET))
-                            .bottom(px(sizes::FLOATING_BAR_INSET))
-                            .child(self.floating_bar(theme, cx)),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        // 点击空白处取消选择（报告 §3.6 待确认项）。
+                        if !this.state.selection.is_empty() {
+                            this.state.clear_selection();
+                            cx.notify();
+                        }
+                    }))
+                    // 只有真的打开了压缩包才画底部工具栏：首页空态不再残留一条灰态工具栏（报告 §3.6）。
+                    .when(
+                        self.state.has_archive() && self.state.error.is_none(),
+                        |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .left(px(sizes::FLOATING_BAR_INSET))
+                                    .right(px(sizes::FLOATING_BAR_INSET))
+                                    .bottom(px(sizes::FLOATING_BAR_INSET))
+                                    .child(self.floating_bar(theme, cx)),
+                            )
+                        },
                     ),
             )
             .when(
@@ -409,8 +614,7 @@ impl LumenApp {
                     .size(px(96.0))
                     .rounded(px(48.0))
                     .bg(theme.accent_soft())
-                    .text_size(px(44.0))
-                    .child("📦"),
+                    .child(components::icon(Icon::Archive, theme.accent(), 44.0)),
             )
             .child(
                 div()
@@ -486,7 +690,7 @@ impl LumenApp {
             .size_full()
             .gap(px(10.0))
             .p(px(24.0))
-            .child(div().text_size(px(34.0)).child("⚠"))
+            .child(components::icon(Icon::Warning, theme.danger(), 34.0))
             .child(
                 div()
                     .text_size(px(15.0))
@@ -525,7 +729,7 @@ impl LumenApp {
                     .mt(px(6.0))
                     .text_size(px(11.0))
                     .text_color(theme.tertiary_text())
-                    .child(format!("{} · {}", error.code, error.diagnostic)),
+                    .child(format!("错误码 {}", error.code)),
             )
     }
 
@@ -559,11 +763,15 @@ impl LumenApp {
                 .when(!selected, |this| {
                     this.hover(|style| style.bg(theme.fill_hover()))
                 })
-                .child(
-                    div()
-                        .text_size(px(sizes::ICON_GLYPH))
-                        .child(components::entry_glyph(entry)),
-                )
+                .child(components::icon(
+                    components::entry_icon(entry),
+                    if is_dir {
+                        theme.accent()
+                    } else {
+                        theme.secondary_text()
+                    },
+                    sizes::ICON_GLYPH,
+                ))
                 .child(
                     div()
                         .w_full()
@@ -585,6 +793,8 @@ impl LumenApp {
             .size_full()
             .overflow_y_scroll()
             .p(px(sizes::CONTENT_PADDING))
+            // 给底部悬浮工具栏留出空间，避免压住最后一行（报告 §3.2）。
+            .pb(px(sizes::FOOTER_RESERVE))
             .child(div().flex().flex_wrap().gap(px(8.0)).children(cards))
             .into_any_element()
     }
@@ -633,11 +843,7 @@ impl LumenApp {
                         let path = entry.path.clone();
                         let selected = this.state.selection.contains(&entry.path);
                         let is_dir = entry.is_dir();
-                        let size = if is_dir {
-                            "—".to_string()
-                        } else {
-                            units::format_bytes(entry.size)
-                        };
+                        let size = this.state.size_label(&entry);
                         let modified = state::modified_label(&entry);
                         div()
                             .id(("row", index))
@@ -649,11 +855,15 @@ impl LumenApp {
                             .px(px(16.0))
                             .text_size(px(13.0))
                             .when(selected, |this| this.bg(theme.selection()))
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .child(components::entry_glyph(&entry)),
-                            )
+                            .child(components::icon(
+                                components::entry_icon(&entry),
+                                if is_dir {
+                                    theme.accent()
+                                } else {
+                                    theme.secondary_text()
+                                },
+                                15.0,
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -692,14 +902,30 @@ impl LumenApp {
             .size_full()
             .child(header)
             .child(components::separator(theme))
-            .child(div().flex_1().min_h(px(0.0)).child(rows))
+            // 底部留白：最后一行不被悬浮工具栏盖住（报告 §3.2）。
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .pb(px(sizes::FOOTER_RESERVE))
+                    .child(rows),
+            )
     }
 
     fn empty_folder(&self, theme: &Theme) -> Div {
+        let ignored = self.state.unsafe_entry_count();
+        let mut note = div().text_size(px(11.0)).text_color(theme.tertiary_text());
+        if ignored > 0 {
+            note = note.child(format!(
+                "另有 {ignored} 个条目的路径不安全（.. 或绝对路径），已忽略且不会解压。"
+            ));
+        }
         div()
             .flex()
+            .flex_col()
             .items_center()
             .justify_center()
+            .gap(px(6.0))
             .size_full()
             .py(px(64.0))
             .child(
@@ -708,6 +934,7 @@ impl LumenApp {
                     .text_color(theme.secondary_text())
                     .child("这个文件夹是空的"),
             )
+            .child(note)
     }
 
     // ---- 检查器 ----
@@ -788,7 +1015,7 @@ impl LumenApp {
                     .items_center()
                     .gap(px(6.0))
                     .py(px(24.0))
-                    .child(div().text_size(px(48.0)).child("📦"))
+                    .child(components::icon(Icon::Archive, theme.accent(), 48.0))
                     .child(
                         div()
                             .px(px(12.0))
@@ -808,7 +1035,15 @@ impl LumenApp {
     }
 
     fn inspector_entry(&self, entry: &EntryMeta, theme: &Theme) -> Div {
-        let rows = state::entry_properties(entry);
+        let mut rows = state::entry_properties(entry);
+        // 单文件流未声明大小时显示「—」，不再误报 0 B（报告 §4.2）。
+        if self.state.is_single_stream() && entry.size == 0 {
+            for (label, value) in rows.iter_mut() {
+                if *label == "大小" {
+                    *value = "—".to_string();
+                }
+            }
+        }
         div()
             .flex()
             .flex_col()
@@ -819,11 +1054,15 @@ impl LumenApp {
                     .items_center()
                     .gap(px(6.0))
                     .py(px(20.0))
-                    .child(
-                        div()
-                            .text_size(px(40.0))
-                            .child(components::entry_glyph(entry)),
-                    )
+                    .child(components::icon(
+                        components::entry_icon(entry),
+                        if entry.is_dir() {
+                            theme.accent()
+                        } else {
+                            theme.secondary_text()
+                        },
+                        40.0,
+                    ))
                     .child(
                         div()
                             .px(px(12.0))
@@ -865,12 +1104,16 @@ impl LumenApp {
                     .gap(px(6.0))
                     .py(px(20.0))
                     .child(
-                        div().flex().gap(px(2.0)).text_size(px(28.0)).children(
-                            entries
-                                .iter()
-                                .take(3)
-                                .map(|entry| div().child(components::entry_glyph(entry))),
-                        ),
+                        div()
+                            .flex()
+                            .gap(px(2.0))
+                            .children(entries.iter().take(3).map(|entry| {
+                                components::icon(
+                                    components::entry_icon(entry),
+                                    theme.accent(),
+                                    26.0,
+                                )
+                            })),
                     )
                     .child(
                         div()
@@ -1011,14 +1254,15 @@ impl LumenApp {
     // ---- 面板骨架 ----
 
     fn sheet_overlay(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let Some(sheet) = self.state.sheet.clone() else {
+        let Some(sheet) = self.state.sheet.as_ref() else {
             return div();
         };
-        let card = match &sheet {
+        let card = match sheet {
             Sheet::Create(form) => self.create_sheet(form, window, theme, cx),
             Sheet::Extract(form) => self.extract_sheet(form, window, theme, cx),
             Sheet::Password(form) => self.password_sheet(form, window, theme, cx),
             Sheet::Open(form) => self.open_sheet(form, window, theme, cx),
+            Sheet::Conflicts(form) => self.conflict_sheet(form, theme, cx),
         };
 
         div()
@@ -1030,12 +1274,20 @@ impl LumenApp {
             .items_center()
             .justify_center()
             .bg(gpui::rgba(0x1B1A2066))
-            .child(card)
+            .child(
+                // 弹窗进入动画：180ms 的 ease-out-back，只作用于弹窗自身（报告 §5.7）。
+                div()
+                    .with_animation("sheet-pop", crate::animation::pop(), |element, delta| {
+                        element.opacity(delta.min(1.0)).mt(px((1.0 - delta) * 14.0))
+                    })
+                    .child(card),
+            )
     }
 
     fn sheet_frame(
         &self,
         title: String,
+        icon: Icon,
         width: f32,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -1059,12 +1311,19 @@ impl LumenApp {
                     .justify_between()
                     .h(px(52.0))
                     .px(px(20.0))
-                    .text_size(px(17.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.primary_text())
-                    .child(title)
                     .child(
-                        components::icon_button("✕", theme)
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(17.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.primary_text())
+                            .child(components::icon(icon, theme.accent(), 18.0))
+                            .child(title),
+                    )
+                    .child(
+                        components::icon_button_kind(Icon::Close, theme)
                             .id("sheet-close")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.state.close_sheet();
@@ -1093,11 +1352,13 @@ impl LumenApp {
             .child(text)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn text_input(
         &self,
         id: &'static str,
         field: Field,
         placeholder: &'static str,
+        width: f32,
         window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -1105,6 +1366,28 @@ impl LumenApp {
         let value = self.state.field_text(field).unwrap_or("").to_string();
         let handle = self.focus_for(field).clone();
         let focused = handle.is_focused(window);
+        let secret = field.is_secret();
+        let display: String = if secret {
+            // 密码回显：只显示圆点，但数量与真实字符数一致（报告 §3.4/§5.6）。
+            "•".repeat(value.chars().count())
+        } else {
+            value.clone()
+        };
+        let select_all =
+            focused && self.state.edit.field == Some(field) && self.state.edit.select_all;
+        let cursor = if focused && self.state.edit.field == Some(field) {
+            self.state.edit.cursor.min(display.chars().count())
+        } else {
+            display.chars().count()
+        };
+        // 粗略估算文本宽度（CJK/emoji 约为 ASCII 的两倍），用于让文本跟随光标水平滚动。
+        let caret_x = approx_text_width(&display, cursor);
+        let visible_width = (width - 24.0).max(24.0);
+        let offset = (caret_x - visible_width + 14.0).max(0.0);
+        let show_placeholder = value.is_empty();
+        let theme_for_input = *theme;
+        let entity = cx.entity();
+        let input_focus = handle.clone();
 
         div()
             .flex()
@@ -1122,30 +1405,70 @@ impl LumenApp {
             .bg(theme.window())
             .text_size(px(13.0))
             .text_color(theme.primary_text())
+            // 把输入框注册成 GPUI 的文本输入目标：IME 组字/候选窗走框架的文本服务（报告 §5.6）。
+            .on_children_prepainted(move |bounds, window, cx| {
+                if let Some(bounds) = bounds.first() {
+                    window.handle_input(
+                        &input_focus,
+                        ElementInputHandler::new(*bounds, entity.clone()),
+                        cx,
+                    );
+                }
+            })
             .id(id)
             .track_focus(&handle)
-            // 鼠标按下就切焦点：`on_click` 在 mouse up 才触发，容易被拖动/滚动打断（QA-015）。
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     let handle = this.focus_for(field).clone();
                     window.focus(&handle, cx);
+                    this.state.focus_field(field);
                     cx.notify();
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 let handle = this.focus_for(field).clone();
                 window.focus(&handle, cx);
+                this.state.focus_field(field);
                 cx.notify();
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 this.on_field_key(field, event, window, cx);
             }))
-            .child(if value.is_empty() {
-                div().text_color(theme.tertiary_text()).child(placeholder)
-            } else {
-                div().flex_1().truncate().child(value)
-            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .when(show_placeholder, |this| {
+                                this.text_color(theme_for_input.tertiary_text())
+                                    .child(placeholder)
+                            })
+                            .when(!show_placeholder, |this| {
+                                this.whitespace_nowrap()
+                                    .ml(px(-offset))
+                                    .when(select_all, |this| {
+                                        this.bg(theme_for_input.accent_soft())
+                                    })
+                                    .child(display)
+                            }),
+                    )
+                    .when(focused, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top(px(4.0))
+                                .left(px((caret_x - offset).max(0.0)))
+                                .w(px(1.5))
+                                .h(px(15.0))
+                                .bg(theme_for_input.accent()),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 
@@ -1153,12 +1476,93 @@ impl LumenApp {
         &mut self,
         field: Field,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        tracing::debug!(?field, key = %event.keystroke.key, "按键（输入框）");
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key.as_str() == "tab" {
+            // Tab / Shift+Tab 在面板字段间移动焦点，键盘可以完整走完流程。
+            let delta = if modifiers.shift { -1 } else { 1 };
+            if let Some(next) = self.state.cycle_field(delta) {
+                let handle = self.focus_for(next).clone();
+                window.focus(&handle, cx);
+                self.state.focus_field(next);
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
+        let command = modifiers.control || modifiers.platform;
+        if command {
+            match event.keystroke.key.as_str() {
+                "a" => {
+                    self.state.edit_select_all();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "v" => {
+                    if let Some(item) = cx.read_from_clipboard() {
+                        if let Some(text) = item.text() {
+                            self.state.edit_insert_at_cursor(&text);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }
+                    return;
+                }
+                "c" => {
+                    if let Some(text) = self.state.field_text(field) {
+                        if !field.is_secret() && !text.is_empty() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                text.to_string(),
+                            ));
+                        }
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "backspace" => {
+                    self.state.edit_backspace_word();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                _ => return,
+            }
+        }
+        if modifiers.alt {
+            return;
+        }
         match event.keystroke.key.as_str() {
             "backspace" => {
-                self.state.edit_backspace(field);
+                self.state.edit_backspace_at_cursor();
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "delete" => {
+                self.state.edit_delete_forward();
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "left" => {
+                self.state.edit_move_cursor(-1);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "right" => {
+                self.state.edit_move_cursor(1);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "home" => {
+                self.state.edit_cursor_home();
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "end" => {
+                self.state.edit_cursor_end();
                 cx.notify();
                 cx.stop_propagation();
             }
@@ -1173,12 +1577,11 @@ impl LumenApp {
                 cx.notify();
             }
             _ => {
-                let modifiers = event.keystroke.modifiers;
                 let plain = !modifiers.control && !modifiers.platform && !modifiers.alt;
                 if plain {
                     if let Some(text) = &event.keystroke.key_char {
                         cx.stop_propagation();
-                        self.state.edit_insert(field, text);
+                        self.state.edit_insert_at_cursor(text);
                         cx.notify();
                     }
                 }
@@ -1210,6 +1613,7 @@ impl LumenApp {
                             "create-name",
                             Field::CreateName,
                             "照片集",
+                            288.0,
                             window,
                             theme,
                             cx,
@@ -1226,6 +1630,7 @@ impl LumenApp {
                             "create-dir",
                             Field::CreateDirectory,
                             "下载",
+                            288.0,
                             window,
                             theme,
                             cx,
@@ -1244,6 +1649,7 @@ impl LumenApp {
                     "create-sources",
                     Field::CreateSources,
                     "拖入文件/文件夹，或粘贴路径",
+                    600.0,
                     window,
                     theme,
                     cx,
@@ -1288,7 +1694,9 @@ impl LumenApp {
                     .flex_col()
                     .justify_center()
                     .gap(px(2.0))
-                    .w(px(112.0))
+                    // 三张卡片等宽铺满整行（报告 §5.3）。
+                    .flex_1()
+                    .min_w(px(0.0))
                     .h(px(92.0))
                     .p(px(10.0))
                     .rounded(px(sizes::RADIUS_CARD))
@@ -1299,11 +1707,19 @@ impl LumenApp {
                         theme.line()
                     })
                     .when(selected, |this| this.bg(theme.accent_soft()))
-                    .child(div().text_size(px(16.0)).child(match preset {
-                        PurposePreset::Share => "👥",
-                        PurposePreset::Windows => "🪟",
-                        PurposePreset::Smallest => "📦",
-                    }))
+                    .child(components::icon(
+                        match preset {
+                            PurposePreset::Share => Icon::Info,
+                            PurposePreset::Windows => Icon::Folder,
+                            PurposePreset::Smallest => Icon::Archive,
+                        },
+                        if selected {
+                            theme.accent()
+                        } else {
+                            theme.secondary_text()
+                        },
+                        16.0,
+                    ))
                     .child(
                         div()
                             .text_size(px(13.0))
@@ -1329,7 +1745,10 @@ impl LumenApp {
                     })),
             );
         }
-        push_child(&mut children, div().flex().gap(px(8.0)).children(cards));
+        push_child(
+            &mut children,
+            div().flex().w_full().gap(px(8.0)).children(cards),
+        );
 
         // 压缩设置 + 概览
         let mut levels = Vec::new();
@@ -1416,15 +1835,27 @@ impl LumenApp {
                                 .text_color(theme.secondary_text())
                                 .child("压缩包概览"),
                         )
-                        .children(
-                            overview.into_iter().map(|(label, value)| {
-                                components::property_row(label, value, theme)
-                            }),
-                        ),
+                        .children(overview.into_iter().flat_map(|(label, value)| {
+                            if label != "勾选项" {
+                                return vec![components::property_row(label, value, theme)];
+                            }
+                            value
+                                .lines()
+                                .map(|line| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_size(px(11.0))
+                                        .text_color(theme.secondary_text())
+                                        .child(components::icon(Icon::Check, theme.success(), 11.0))
+                                        .child(line.to_string())
+                                })
+                                .collect()
+                        })),
                 ),
         );
 
-        let advanced_glyph = if form.advanced_open { "⌄" } else { "›" };
         push_child(
             &mut children,
             div()
@@ -1434,7 +1865,16 @@ impl LumenApp {
                 .gap(px(6.0))
                 .text_size(px(12.0))
                 .text_color(theme.secondary_text())
-                .child(format!("{advanced_glyph} 高级选项"))
+                .child(components::icon(
+                    if form.advanced_open {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    },
+                    theme.secondary_text(),
+                    12.0,
+                ))
+                .child("高级选项")
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(form) = this.state.create_form_mut() {
                         form.advanced_open = !form.advanced_open;
@@ -1446,18 +1886,44 @@ impl LumenApp {
             let clean = form.clean_macos;
             push_child(
                 &mut children,
-                components::checkbox_row(
-                    "清理 macOS 辅助文件（__MACOSX、.DS_Store）",
-                    clean,
-                    theme,
-                )
-                .id("clean-macos")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(form) = this.state.create_form_mut() {
-                        form.clean_macos = !form.clean_macos;
-                    }
-                    cx.notify();
-                })),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .p(px(12.0))
+                    .rounded(px(sizes::RADIUS_CARD))
+                    .border_1()
+                    .border_color(theme.line())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(12.0))
+                            .text_color(theme.secondary_text())
+                            .child("压缩方法")
+                            .child(components::badge("Deflate", theme))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.tertiary_text())
+                                    .child("当前版本唯一可用"),
+                            ),
+                    )
+                    .child(
+                        components::checkbox_row(
+                            "清理系统隐藏文件（.DS_Store、__MACOSX、Thumbs.db）",
+                            clean,
+                            theme,
+                        )
+                        .id("clean-macos")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(form) = this.state.create_form_mut() {
+                                form.clean_macos = !form.clean_macos;
+                            }
+                            cx.notify();
+                        })),
+                    ),
             );
         }
 
@@ -1517,7 +1983,8 @@ impl LumenApp {
         );
 
         self.sheet_frame(
-            "📦 创建压缩包".to_string(),
+            "创建压缩包".to_string(),
+            Icon::Archive,
             sizes::SHEET_CREATE_WIDTH,
             theme,
             cx,
@@ -1639,6 +2106,7 @@ impl LumenApp {
                 "extract-dir",
                 Field::ExtractDestination,
                 "目标文件夹",
+                480.0,
                 window,
                 theme,
                 cx,
@@ -1684,6 +2152,8 @@ impl LumenApp {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(form) = this.state.extract_form_mut() {
                                     form.overwrite = policy;
+                                    // 切换策略后，上一轮的冲突红字必须消失（报告 §3.6）。
+                                    form.error = None;
                                 }
                                 cx.notify();
                             }))
@@ -1698,7 +2168,7 @@ impl LumenApp {
                 .text_size(px(11.0))
                 .text_color(theme.tertiary_text())
                 .child(if form.overwrite == OverwritePolicy::Ask {
-                    "选择「询问」时，若目标已存在同名项目，会先提示你选择处理方式。"
+                    "选择「询问」时，解压前会逐项列出冲突，让你选择替换 / 保留两者 / 跳过。"
                 } else {
                     ""
                 }),
@@ -1725,6 +2195,7 @@ impl LumenApp {
                     "extract-password",
                     Field::ExtractPassword,
                     "此压缩包已加密，请输入密码",
+                    480.0,
                     window,
                     theme,
                     cx,
@@ -1765,7 +2236,8 @@ impl LumenApp {
         );
 
         self.sheet_frame(
-            "🗜 解压".to_string(),
+            "解压".to_string(),
+            Icon::Folder,
             sizes::SHEET_EXTRACT_WIDTH,
             theme,
             cx,
@@ -1796,8 +2268,9 @@ impl LumenApp {
                 .into_any_element(),
             self.text_input(
                 "password-input",
-                Field::ExtractPassword,
+                Field::PasswordPrompt,
                 "密码",
+                380.0,
                 window,
                 theme,
                 cx,
@@ -1846,7 +2319,8 @@ impl LumenApp {
         );
 
         self.sheet_frame(
-            "🔒 此压缩包已加密".to_string(),
+            "此压缩包已加密".to_string(),
+            Icon::Lock,
             sizes::SHEET_PASSWORD_WIDTH,
             theme,
             cx,
@@ -1869,6 +2343,7 @@ impl LumenApp {
                 "open-path",
                 Field::OpenLocation,
                 "输入文件夹或压缩包路径",
+                480.0,
                 window,
                 theme,
                 cx,
@@ -1891,6 +2366,33 @@ impl LumenApp {
             div().flex().flex_wrap().gap(px(6.0)).children(chips),
         );
 
+        // 上一级 + 当前目录（报告 §4.6：打开对话框要能逐层浏览）。
+        let parent = env::parent_dir(&form.directory);
+        let mut up_button = components::toolbar_button("上一级", theme).id("open-up");
+        if let Some(parent) = parent {
+            up_button = up_button.on_click(cx.listener(move |this, _, _, cx| {
+                this.apply_open_directory(parent.clone(), cx);
+            }));
+        } else {
+            up_button = up_button.opacity(0.4);
+        }
+        push_child(
+            &mut children,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(up_button)
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_size(px(11.0))
+                        .text_color(theme.tertiary_text())
+                        .child(form.directory.display().to_string()),
+                ),
+        );
+
         if let Some(error) = &form.error {
             push_child(
                 &mut children,
@@ -1901,14 +2403,39 @@ impl LumenApp {
             );
         }
 
-        let mut candidates = Vec::new();
-        for path in form.candidates.iter().take(12) {
+        let mut entries = Vec::new();
+        for path in form.folders.iter().take(20) {
             let target = path.clone();
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            candidates.push(
+            entries.push(
+                div()
+                    .id(format!("folder-{name}"))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(30.0))
+                    .px(px(8.0))
+                    .rounded(px(4.0))
+                    .text_size(px(13.0))
+                    .text_color(theme.primary_text())
+                    .hover(|this| this.bg(theme.fill_hover()))
+                    .child(components::icon(Icon::Folder, theme.accent(), 15.0))
+                    .child(div().flex_1().truncate().child(name))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_open_directory(target.clone(), cx);
+                    })),
+            );
+        }
+        for path in form.candidates.iter().take(20) {
+            let target = path.clone();
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            entries.push(
                 div()
                     .id(format!("candidate-{name}"))
                     .flex()
@@ -1919,7 +2446,8 @@ impl LumenApp {
                     .rounded(px(4.0))
                     .text_size(px(13.0))
                     .text_color(theme.primary_text())
-                    .child(div().child("📦"))
+                    .hover(|this| this.bg(theme.fill_hover()))
+                    .child(components::icon(Icon::Archive, theme.accent(), 15.0))
                     .child(div().flex_1().truncate().child(name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_path(target.clone(), cx);
@@ -1936,15 +2464,15 @@ impl LumenApp {
                 .id("open-candidates")
                 .overflow_y_scroll()
                 .gap(px(2.0))
-                .children(candidates),
+                .children(entries),
         );
-        if form.candidates.is_empty() {
+        if form.candidates.is_empty() && form.folders.is_empty() {
             push_child(
                 &mut children,
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.tertiary_text())
-                    .child("这个文件夹里没有压缩包；可直接粘贴完整路径。"),
+                    .child("这个文件夹里没有子文件夹或压缩包；可直接粘贴完整路径。"),
             );
         }
 
@@ -1971,8 +2499,152 @@ impl LumenApp {
         );
 
         self.sheet_frame(
-            "📂 打开压缩包".to_string(),
+            "打开压缩包".to_string(),
+            Icon::Folder,
             sizes::SHEET_OPEN_WIDTH,
+            theme,
+            cx,
+            children,
+        )
+    }
+
+    // ---- 同名冲突（逐项询问） ----
+
+    fn conflict_sheet(
+        &self,
+        form: &state::ConflictForm,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut children: Vec<gpui::AnyElement> = vec![div()
+            .text_size(px(13.0))
+            .text_color(theme.secondary_text())
+            .child(format!(
+                "目标位置已有 {} 个同名项目。请逐项选择处理方式，再开始解压。",
+                form.items.len()
+            ))
+            .into_any_element()];
+
+        let mut rows = Vec::new();
+        for (index, item) in form.items.iter().enumerate() {
+            let path = item.path.clone();
+            let mut segments = Vec::new();
+            for (policy, label) in [
+                (OverwritePolicy::Replace, "替换"),
+                (OverwritePolicy::KeepBoth, "保留两者"),
+                (OverwritePolicy::Skip, "跳过"),
+            ] {
+                let key = path.clone();
+                segments.push(
+                    components::segment(label, item.policy == policy, theme)
+                        .id(format!("conflict-{index}-{label}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(form) = this.state.conflict_form_mut() {
+                                if let Some(choice) =
+                                    form.items.iter_mut().find(|choice| choice.path == key)
+                                {
+                                    choice.policy = policy;
+                                }
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(32.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(theme.primary_text())
+                            .child(item.path.clone()),
+                    )
+                    .child(components::segment_group(theme, segments)),
+            );
+        }
+        push_child(
+            &mut children,
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .max_h(px(300.0))
+                .id("conflict-rows")
+                .overflow_y_scroll()
+                .gap(px(2.0))
+                .children(rows),
+        );
+
+        push_child(
+            &mut children,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    components::toolbar_button("全部替换", theme)
+                        .id("conflict-all-replace")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(form) = this.state.conflict_form_mut() {
+                                form.set_all(OverwritePolicy::Replace);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    components::toolbar_button("全部保留两者", theme)
+                        .id("conflict-all-keep")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(form) = this.state.conflict_form_mut() {
+                                form.set_all(OverwritePolicy::KeepBoth);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    components::toolbar_button("全部跳过", theme)
+                        .id("conflict-all-skip")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(form) = this.state.conflict_form_mut() {
+                                form.set_all(OverwritePolicy::Skip);
+                            }
+                            cx.notify();
+                        })),
+                ),
+        );
+
+        push_child(
+            &mut children,
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    components::secondary_button("取消", theme)
+                        .id("conflict-cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.close_sheet();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    components::primary_button("开始解压", theme)
+                        .id("conflict-confirm")
+                        .on_click(cx.listener(|this, _, _, cx| this.confirm_conflicts(cx))),
+                ),
+        );
+
+        self.sheet_frame(
+            "处理同名项目".to_string(),
+            Icon::Warning,
+            sizes::SHEET_EXTRACT_WIDTH,
             theme,
             cx,
             children,
@@ -2008,16 +2680,25 @@ impl LumenApp {
                                 .gap(px(6.0))
                                 .text_size(px(13.0))
                                 .text_color(theme.primary_text())
-                                .child(match item.state {
-                                    TaskState::Done => "✓",
-                                    TaskState::Failed(_) => "✕",
-                                    TaskState::Cancelled => "—",
-                                    _ => "◔",
-                                })
+                                .child(components::icon(
+                                    match item.state {
+                                        TaskState::Done => Icon::Check,
+                                        TaskState::Failed(_) => Icon::Warning,
+                                        TaskState::Cancelled => Icon::Close,
+                                        _ => Icon::Info,
+                                    },
+                                    match item.state {
+                                        TaskState::Done => theme.success(),
+                                        TaskState::Failed(_) => theme.danger(),
+                                        TaskState::Cancelled => theme.tertiary_text(),
+                                        _ => theme.accent(),
+                                    },
+                                    13.0,
+                                ))
                                 .child(item.title.clone()),
                         )
                         .child(if active {
-                            components::icon_button("✕", theme)
+                            components::icon_button_kind(Icon::Close, theme)
                                 .id(("cancel", id.0))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(item) = this.state.tasks.item(id) {
@@ -2124,7 +2805,7 @@ impl LumenApp {
                                     })),
                             )
                             .child(
-                                components::icon_button("✕", theme)
+                                components::icon_button_kind(Icon::Close, theme)
                                     .id("hide-tasks")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.state.tasks.visible = false;
@@ -2149,18 +2830,22 @@ impl LumenApp {
     // ---- 提示条与预览 ----
 
     fn toast(&self, notice: &Notice, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let (glyph, color) = match notice.kind {
-            NoticeKind::Info => ("ℹ", theme.secondary_text()),
-            NoticeKind::Success => ("✓", theme.success()),
-            NoticeKind::Danger => ("⚠", theme.danger()),
+        let (kind, color) = match notice.kind {
+            NoticeKind::Info => (Icon::Info, theme.secondary_text()),
+            NoticeKind::Success => (Icon::Check, theme.success()),
+            NoticeKind::Danger => (Icon::Warning, theme.danger()),
         };
         let reveal = notice.reveal.clone();
+        // 长路径最容易把 Toast 撑出窗口（报告 §3.1）：宽度固定、文本中间省略，
+        // ✕ 与「在…中显示」始终留在窗口内。
+        let text = units::ellipsize_middle(&notice.text, 64);
 
         let mut card = div()
             .flex()
             .items_center()
             .gap(px(8.0))
             .w(px(sizes::TOAST_WIDTH))
+            .max_w(gpui::relative(1.0))
             .px(px(14.0))
             .py(px(10.0))
             .rounded(px(sizes::RADIUS_CARD))
@@ -2168,17 +2853,19 @@ impl LumenApp {
             .border_color(theme.line())
             .bg(theme.window())
             .shadow_lg()
-            .child(div().text_color(color).child(glyph))
+            .child(components::icon(kind, color, 15.0))
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .text_size(px(12.0))
                     .text_color(theme.primary_text())
-                    .child(notice.text.clone()),
+                    .child(text),
             )
             .child(
-                components::icon_button("✕", theme)
+                components::icon_button_kind(Icon::Close, theme)
                     .id("toast-close")
+                    .flex_shrink_0()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.state.notice = None;
                         cx.notify();
@@ -2189,6 +2876,7 @@ impl LumenApp {
             card = card.child(
                 components::toolbar_button(shell::reveal_label(), theme)
                     .id("toast-reveal")
+                    .flex_shrink_0()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = shell::reveal_in_file_manager(&path) {
                             this.state.notice = Some(Notice::danger(error.detail().to_string()));
@@ -2201,10 +2889,16 @@ impl LumenApp {
         card
     }
 
-    fn preview_overlay(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    fn preview_overlay(&mut self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let Some(preview) = self.state.preview.clone() else {
             return div();
         };
+        // 加密条目：预览层直接给密码入口，而不是让用户先解压（报告 §3.6）。
+        let needs_password = preview
+            .error
+            .as_deref()
+            .map(|error| error.contains("密码") || error.contains("加密"))
+            .unwrap_or(false);
 
         let body = if let Some(error) = &preview.error {
             div()
@@ -2262,7 +2956,7 @@ impl LumenApp {
                         .items_center()
                         .justify_center()
                         .gap(px(6.0))
-                        .child(div().text_size(px(48.0)).child("🖼"))
+                        .child(components::icon(Icon::Image, theme.tertiary_text(), 48.0))
                         .child(
                             div()
                                 .text_size(px(13.0))
@@ -2282,7 +2976,7 @@ impl LumenApp {
                     .items_center()
                     .justify_center()
                     .gap(px(6.0))
-                    .child(div().text_size(px(48.0)).child("🖼"))
+                    .child(components::icon(Icon::File, theme.tertiary_text(), 48.0))
                     .child(
                         div()
                             .text_size(px(13.0))
@@ -2326,7 +3020,7 @@ impl LumenApp {
                             .text_color(theme.primary_text())
                             .child(preview.title.clone())
                             .child(
-                                components::icon_button("✕", theme)
+                                components::icon_button_kind(Icon::Close, theme)
                                     .id("preview-close")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.state.close_preview();
@@ -2335,7 +3029,36 @@ impl LumenApp {
                             ),
                     )
                     .child(components::separator(theme))
-                    .child(body),
+                    .child(body)
+                    .when(needs_password, |this| {
+                        this.child(components::separator(theme)).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .p(px(12.0))
+                                .child(div().flex_1().child(self.text_input(
+                                    "preview-password",
+                                    Field::PreviewPassword,
+                                    "输入密码后预览",
+                                    420.0,
+                                    window,
+                                    theme,
+                                    cx,
+                                )))
+                                .child(
+                                    components::primary_button("解密预览", theme)
+                                        .id("preview-unlock")
+                                        .flex_shrink_0()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.retry_preview_with_password(cx);
+                                        })),
+                                ),
+                        )
+                    })
+                    .with_animation("preview-pop", crate::animation::pop(), |element, delta| {
+                        element.opacity(delta.min(1.0))
+                    }),
             )
     }
 
@@ -2358,14 +3081,144 @@ impl LumenApp {
         }
 
         if event.click_count() >= 2 {
-            if is_dir {
-                self.state.enter_dir(path);
-            } else {
-                self.state.begin_preview();
-                self.load_preview(cx);
+            // 双击语义（报告 §5.8 / §5.9）：
+            // 文件夹 → 进入；压缩包 → 在应用内打开（可嵌套）；其他文件 → 解压到临时目录并用默认程序打开。
+            let entry = self
+                .state
+                .archive
+                .as_ref()
+                .and_then(|archive| archive.entry(path))
+                .cloned();
+            match entry {
+                Some(entry) if is_dir || entry.is_dir() => {
+                    self.state.enter_dir(path);
+                }
+                Some(entry) if lumen_core::looks_like_archive(entry.name()) => {
+                    self.open_nested_entry(path.to_string(), cx);
+                }
+                Some(_) => {
+                    self.open_entry_externally(path.to_string(), cx);
+                }
+                None => {}
             }
         }
+        // 行点击不再冒泡到内容区，避免刚选中就被「点空白清空选择」。
+        cx.stop_propagation();
         cx.notify();
+    }
+
+    /// 在应用内打开内层压缩包（材料化到临时文件后压栈）。
+    fn open_nested_entry(&mut self, entry_path: String, cx: &mut Context<Self>) {
+        let Some(archive) = &self.state.archive else {
+            return;
+        };
+        let archive_path = archive.path().to_path_buf();
+        let password = self.state.preview_password.clone();
+        let name = entry_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&entry_path)
+            .to_string();
+        let suffix = std::path::Path::new(&name)
+            .extension()
+            .map(|ext| format!(".{}", ext.to_string_lossy()))
+            .unwrap_or_default();
+
+        let task = cx.background_executor().spawn(async move {
+            let mut archive = if password.is_empty() {
+                Archive::open(&archive_path)?
+            } else {
+                Archive::open_with(&archive_path, OpenOptions::with_password(password))?
+            };
+            let data = archive.read_preview(&entry_path, NESTED_ARCHIVE_LIMIT)?;
+            if data.truncated {
+                return Err(lumen_core::LumenError::new(
+                    ErrorCode::OpenTooComplex,
+                    "内层压缩包超过 512 MB，暂不支持在应用内打开。",
+                ));
+            }
+            let temp = tempfile::Builder::new()
+                .prefix("lumen-nested-")
+                .suffix(&suffix)
+                .tempfile()
+                .map_err(|err| lumen_core::LumenError::from_io(&err, "无法创建临时文件"))?;
+            std::fs::write(temp.path(), &data.bytes)
+                .map_err(|err| lumen_core::LumenError::from_io(&err, "无法写入临时文件"))?;
+            let nested = Archive::open(temp.path())?;
+            Ok::<_, lumen_core::LumenError>((nested, temp))
+        });
+
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok((archive, temp)) => {
+                        this.state.open_nested(archive, temp);
+                    }
+                    Err(error) => {
+                        this.state.notice = Some(Notice::danger(format!(
+                            "无法打开内层压缩包：{}",
+                            error.detail()
+                        )));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 双击普通文件：解压到临时目录，再用系统默认程序打开（报告 §5.8）。
+    fn open_entry_externally(&mut self, entry_path: String, cx: &mut Context<Self>) {
+        let Some(archive) = &self.state.archive else {
+            return;
+        };
+        let archive_path = archive.path().to_path_buf();
+        let password = self.state.preview_password.clone();
+
+        let task = cx.background_executor().spawn(async move {
+            let mut archive = if password.is_empty() {
+                Archive::open(&archive_path)?
+            } else {
+                Archive::open_with(&archive_path, OpenOptions::with_password(password))?
+            };
+            let dir = lumen_archive::open_temp_dir()
+                .map_err(|err| lumen_core::LumenError::from_io(&err, "无法创建临时文件夹"))?;
+            let destination = dir.path().to_path_buf();
+            let options = lumen_archive::ExtractOptions::new(&destination)
+                .only(vec![entry_path.clone()])
+                .overwrite(OverwritePolicy::Replace);
+            let _ = extract_archive(
+                &mut archive,
+                &options,
+                &lumen_archive::NullProgress,
+                &lumen_archive::CancelToken::new(),
+            )?;
+            let relative = lumen_core::sanitize_entry_path(&entry_path).map_err(|_| {
+                lumen_core::LumenError::new(ErrorCode::ExtractPathUnsafe, "路径不安全")
+            })?;
+            let target = destination.join(relative);
+            // 目录要留给外部程序读取：保留下来，交给下次启动的残留清理（LS-10）。
+            let kept = dir.keep();
+            Ok::<_, lumen_core::LumenError>((target, kept))
+        });
+
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if let Ok((target, _kept)) = &result {
+                let _ = shell::open_path(target);
+            }
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.state.notice = Some(Notice::danger(format!(
+                        "无法用默认程序打开：{}",
+                        error.detail()
+                    )));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn begin_open(&mut self, cx: &mut Context<Self>) {
@@ -2383,7 +3236,9 @@ impl LumenApp {
         self.state.begin_open(start.clone());
         if let Some(form) = self.state.open_form_mut() {
             form.input = start.display().to_string();
-            form.candidates = env::list_archives(&start, 50);
+            let listing = env::list_directory(&start, 50);
+            form.folders = listing.dirs;
+            form.candidates = listing.archives;
         }
         cx.notify();
     }
@@ -2402,7 +3257,9 @@ impl LumenApp {
         if let Some(form) = self.state.open_form_mut() {
             form.input = path.display().to_string();
             form.directory = path.clone();
-            form.candidates = env::list_archives(&path, 50);
+            let listing = env::list_directory(&path, 50);
+            form.folders = listing.dirs;
+            form.candidates = listing.archives;
             form.error = None;
         }
         cx.notify();
@@ -2423,43 +3280,55 @@ impl LumenApp {
 
     /// 面板上的「确认」按钮与回车共用的入口。
     fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
-        match self.state.sheet.clone() {
-            Some(Sheet::Create(_)) => {
-                if let Some(options) = self.state.confirm_create() {
-                    self.start_create_job(options, cx);
-                }
-                cx.notify();
+        if self.state.is_creating() {
+            if let Some(options) = self.state.confirm_create() {
+                self.start_create_job(options, cx);
             }
-            Some(Sheet::Extract(_)) => {
-                let open_when_done = self
-                    .state
-                    .extract_form_mut()
-                    .map(|form| form.open_when_done)
-                    .unwrap_or(false);
-                if let Some((options, password)) = self.state.confirm_extract() {
+            cx.notify();
+        } else if matches!(self.state.sheet, Some(Sheet::Extract(_))) {
+            let open_when_done = self
+                .state
+                .extract_form_mut()
+                .map(|form| form.open_when_done)
+                .unwrap_or(false);
+            if let Some((options, password)) = self.state.confirm_extract() {
+                // 「询问」先逐项列冲突，其余策略直接开始（报告 §3.6）。
+                if let Some((options, password)) =
+                    self.state
+                        .review_extract_conflicts(options, password, open_when_done)
+                {
                     self.start_extract_job(options, password, open_when_done, cx);
                 }
+            }
+            cx.notify();
+        } else if matches!(self.state.sheet, Some(Sheet::Conflicts(_))) {
+            self.confirm_conflicts(cx);
+        } else if matches!(self.state.sheet, Some(Sheet::Password(_))) {
+            self.confirm_password(cx);
+        } else if matches!(self.state.sheet, Some(Sheet::Open(_))) {
+            let input = self
+                .state
+                .open_form_mut()
+                .map(|form| form.input.trim().to_string())
+                .unwrap_or_default();
+            let path = PathBuf::from(&input);
+            if path.is_file() {
+                self.open_path(path, cx);
+            } else if path.is_dir() {
+                self.apply_open_directory(path, cx);
+            } else if let Some(form) = self.state.open_form_mut() {
+                form.error = Some(format!("找不到“{input}”。"));
                 cx.notify();
             }
-            Some(Sheet::Password(_)) => self.confirm_password(cx),
-            Some(Sheet::Open(_)) => {
-                let input = self
-                    .state
-                    .open_form_mut()
-                    .map(|form| form.input.trim().to_string())
-                    .unwrap_or_default();
-                let path = PathBuf::from(&input);
-                if path.is_file() {
-                    self.open_path(path, cx);
-                } else if path.is_dir() {
-                    self.apply_open_directory(path, cx);
-                } else if let Some(form) = self.state.open_form_mut() {
-                    form.error = Some(format!("找不到“{input}”。"));
-                    cx.notify();
-                }
-            }
-            None => {}
         }
+    }
+
+    /// 逐项冲突选择完成 → 开始解压。
+    fn confirm_conflicts(&mut self, cx: &mut Context<Self>) {
+        if let Some((options, password, open_when_done)) = self.state.confirm_conflicts() {
+            self.start_extract_job(options, password, open_when_done, cx);
+        }
+        cx.notify();
     }
 
     fn resolve_create_conflict(&mut self, policy: OverwritePolicy, cx: &mut Context<Self>) {
@@ -2494,6 +3363,7 @@ impl LumenApp {
             format!("解压 {name}"),
             format!("到 {target}"),
         );
+        tracing::info!(archive = %name, destination = %target, "开始解压");
 
         let shared_bg = shared.clone();
         let sink = {
@@ -2551,6 +3421,12 @@ impl LumenApp {
             TaskKind::Create,
             format!("创建 {name}"),
             format!("到 {directory}"),
+        );
+        tracing::info!(
+            name = %name,
+            directory = %directory,
+            sources = options.sources.len(),
+            "开始创建压缩包"
         );
 
         let shared_bg = shared.clone();
@@ -2616,6 +3492,32 @@ impl LumenApp {
             let Some(outcome) = outcome else {
                 return;
             };
+
+            // 任务结果进日志：无头 CI 里界面文字不可见，失败原因必须能从日志读到。
+            match &outcome {
+                JobOutcome::Extracted(Ok(done)) => tracing::info!(
+                    written = done.written,
+                    skipped = done.skipped,
+                    failed = done.failed.len(),
+                    destination = %done.destination.display(),
+                    "解压完成"
+                ),
+                JobOutcome::Extracted(Err(error)) => tracing::warn!(
+                    code = error.code().as_str(),
+                    detail = error.detail(),
+                    "解压失败"
+                ),
+                JobOutcome::Created(Ok(done)) => tracing::info!(
+                    entries = done.entries,
+                    path = %done.path.display(),
+                    "创建压缩包完成"
+                ),
+                JobOutcome::Created(Err(error)) => tracing::warn!(
+                    code = error.code().as_str(),
+                    detail = error.detail(),
+                    "创建压缩包失败"
+                ),
+            }
 
             this.update(cx, |this, cx| {
                 // 只有勾选「完成后打开文件夹」才自动打开，避免打断用户。
@@ -2684,6 +3586,17 @@ impl LumenApp {
         Some(image)
     }
 
+    /// 用预览层输入的密码重新读取条目（报告 §3.6）。
+    fn retry_preview_with_password(&mut self, cx: &mut Context<Self>) {
+        if let Some(preview) = self.state.preview.as_mut() {
+            preview.error = None;
+            preview.text = None;
+            preview.image_bytes = None;
+        }
+        self.load_preview(cx);
+        cx.notify();
+    }
+
     /// 读取选中条目的预览内容（文本最多 2 MB，图片最多 [`IMAGE_PREVIEW_LIMIT`]）。
     fn load_preview(&mut self, cx: &mut Context<Self>) {
         let Some(preview) = self.state.preview.clone() else {
@@ -2703,22 +3616,30 @@ impl LumenApp {
         let archive_path = archive.path().to_path_buf();
         let entry_path = preview.entry_path.clone();
         let entry_for_task = entry_path.clone();
+        let password = self.state.preview_password.clone();
 
         if is_image {
             // 图片解码交给 gpui 的图片管线，这里只负责把原始字节读出来。
+            let image_password = password.clone();
             let task = cx.background_executor().spawn(async move {
-                let outcome = Archive::open(&archive_path).and_then(|mut archive| {
+                let open = || {
+                    if image_password.is_empty() {
+                        Archive::open(&archive_path)
+                    } else {
+                        Archive::open_with(
+                            &archive_path,
+                            OpenOptions::with_password(image_password.clone()),
+                        )
+                    }
+                };
+                let outcome = open().and_then(|mut archive| {
                     archive
                         .read_preview(&entry_path, IMAGE_PREVIEW_LIMIT)
                         .map(|data| data.bytes)
                 });
                 match outcome {
                     Ok(bytes) => (entry_for_task, Some(bytes), None),
-                    Err(error) => (
-                        entry_for_task,
-                        None,
-                        Some(format!("{}：{}", error.code().title(), error.detail())),
-                    ),
+                    Err(error) => (entry_for_task, None, Some(error.detail().to_string())),
                 }
             });
             cx.spawn(async move |this, cx| {
@@ -2734,7 +3655,12 @@ impl LumenApp {
         }
 
         let task = cx.background_executor().spawn(async move {
-            let mut archive = match Archive::open(&archive_path) {
+            let opened = if password.is_empty() {
+                Archive::open(&archive_path)
+            } else {
+                Archive::open_with(&archive_path, OpenOptions::with_password(password))
+            };
+            let mut archive = match opened {
                 Ok(archive) => archive,
                 Err(error) => {
                     return (
@@ -2754,7 +3680,7 @@ impl LumenApp {
                     entry_for_task,
                     None,
                     false,
-                    Some(format!("{}：{}", error.code().title(), error.detail())),
+                    Some(error.detail().to_string()),
                 ),
             }
         });
@@ -2785,25 +3711,64 @@ impl LumenApp {
     ///
     /// 不走 `KeyBinding`，否则会抢在输入框的 `on_key_down` 之前把 Enter/空格吞掉（QA-016）。
     fn on_root_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // debug 级别记录按键：无头 E2E 里用来判断「输入到底有没有送达应用」。
+        tracing::debug!(key = %event.keystroke.key, "按键（根视图）");
         let modifiers = event.keystroke.modifiers;
-        if modifiers.control || modifiers.platform || modifiers.alt {
+        let command = modifiers.control || modifiers.platform;
+        if command {
+            // Ctrl/Cmd+A 不再注册为全局 KeyBinding：否则输入框里的「全选文字」会被抢走（报告 §5.6）。
+            if event.keystroke.key.as_str() == "a" && !self.text_focused(window) {
+                self.state.select_all();
+                cx.notify();
+            }
+            return;
+        }
+        if modifiers.alt {
             return;
         }
         match event.keystroke.key.as_str() {
             "enter" => {
                 if self.state.sheet.is_some() {
-                    if !self.text_focused(window) {
+                    if !self.field_focused(window) {
                         self.confirm_sheet(cx);
                     }
                 } else if self.state.has_archive() {
                     self.on_extract_action(&ExtractAll, window, cx);
                 }
             }
+            "up" if self.state.sheet.is_none() && !self.text_focused(window) => {
+                self.move_selection(-1, cx);
+            }
+            "down" if self.state.sheet.is_none() && !self.text_focused(window) => {
+                self.move_selection(1, cx);
+            }
             "space" if self.state.sheet.is_none() && !self.text_focused(window) => {
                 self.on_preview_action(&PreviewEntry, window, cx);
             }
             _ => {}
         }
+    }
+
+    /// 方向键上下移动选择（报告 §3.6 待确认项）。
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let paths: Vec<String> = self
+            .state
+            .visible_entries()
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let current = paths
+            .iter()
+            .position(|path| self.state.selection.contains(path));
+        let next = match current {
+            Some(index) => (index as isize + delta).clamp(0, paths.len() as isize - 1) as usize,
+            None => 0,
+        };
+        self.state.select_only(&paths[next]);
+        cx.notify();
     }
 
     fn on_preview_action(&mut self, _: &PreviewEntry, window: &mut Window, cx: &mut Context<Self>) {
@@ -2824,19 +3789,91 @@ impl LumenApp {
             self.state.close_sheet();
         } else if self.state.preview.is_some() {
             self.state.close_preview();
-        } else if self.text_focused(window) {
+        } else if self.field_focused(window) {
             return;
-        } else {
+        } else if !self.state.selection.is_empty() {
             self.state.clear_selection();
+        } else if !self.state.current_dir.is_empty() {
+            // Esc 在子目录里先回到上一层，再按一次回首页（报告 §2.3）。
+            self.state.go_up();
+        } else if self.state.has_archive() {
+            self.state.close_archive();
         }
         cx.notify();
     }
 
+    fn on_close_archive(&mut self, _: &CloseArchive, _: &mut Window, cx: &mut Context<Self>) {
+        self.state.close_archive();
+        cx.notify();
+    }
+
+    fn on_go_home(&mut self, _: &GoHomeAction, _: &mut Window, cx: &mut Context<Self>) {
+        self.state.close_archive();
+        cx.notify();
+    }
+
+    fn on_sort_by_name(&mut self, _: &SortByName, _: &mut Window, cx: &mut Context<Self>) {
+        self.state.apply_sort(SortKey::Name);
+        cx.notify();
+    }
+
+    fn on_sort_by_size(&mut self, _: &SortBySize, _: &mut Window, cx: &mut Context<Self>) {
+        self.state.apply_sort(SortKey::Size);
+        cx.notify();
+    }
+
+    fn on_sort_by_modified(&mut self, _: &SortByModified, _: &mut Window, cx: &mut Context<Self>) {
+        self.state.apply_sort(SortKey::Modified);
+        cx.notify();
+    }
+
+    fn on_toggle_folders_first(
+        &mut self,
+        _: &ToggleFoldersFirst,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.sort.folders_first = !self.state.sort.folders_first;
+        cx.notify();
+    }
+
+    /// 解压策略的键盘入口（无障碍 + E2E 可用，报告 §3.6）。
+    fn set_overwrite_policy(&mut self, policy: OverwritePolicy, cx: &mut Context<Self>) {
+        if let Some(form) = self.state.conflict_form_mut() {
+            form.set_all(policy);
+        } else if let Some(form) = self.state.extract_form_mut() {
+            form.overwrite = policy;
+            form.error = None;
+        }
+        cx.notify();
+    }
+
+    fn on_policy_ask(&mut self, _: &PolicyAsk, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_overwrite_policy(OverwritePolicy::Ask, cx);
+    }
+
+    fn on_policy_replace(&mut self, _: &PolicyReplace, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_overwrite_policy(OverwritePolicy::Replace, cx);
+    }
+
+    fn on_policy_keep_both(&mut self, _: &PolicyKeepBoth, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_overwrite_policy(OverwritePolicy::KeepBoth, cx);
+    }
+
+    fn on_policy_skip(&mut self, _: &PolicySkip, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_overwrite_policy(OverwritePolicy::Skip, cx);
+    }
+
     fn on_open_action(&mut self, _: &OpenSheet, _: &mut Window, cx: &mut Context<Self>) {
+        // E2E 用它当「快捷键真的被应用匹配到」的判据：只看到 WM_KEYDOWN 不足以
+        // 说明 GPUI 把修饰键 + 按键组合匹配成了 ctrl-o（第五轮 Windows 就缺这条）。
+        tracing::debug!("快捷键命中 ctrl+o");
         self.begin_open(cx);
     }
 
     fn on_new_action(&mut self, _: &NewArchive, _: &mut Window, cx: &mut Context<Self>) {
+        // 与 `on_open_action` 同样：E2E 用这行日志判断快捷键是否真的命中。
+        tracing::debug!("快捷键命中 ctrl+n");
         self.begin_new(cx);
     }
 
@@ -2919,6 +3956,127 @@ impl gpui::Focusable for LumenApp {
     }
 }
 
+/// 把 GPUI 的文本输入事件（含 IME 组字）接到当前聚焦的输入框。
+///
+/// 这是「尽量复用框架输入基础设施」的落地：平台 IME 通过 `replace_text_in_range`
+/// 把组字结果送进来，候选窗位置由 `bounds_for_range` 提供（报告 §5.6）。
+/// 已知差距：组字下划线（marked range）暂未单独绘制，组字文本会直接落进输入框。
+impl EntityInputHandler for LumenApp {
+    fn text_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        adjusted_range: &mut Option<std::ops::Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let field = self.state.edit.field?;
+        let text = self.state.field_text(field)?.to_string();
+        let start = utf16_to_char_index(&text, range.start);
+        let end = utf16_to_char_index(&text, range.end).max(start);
+        *adjusted_range = Some(char_to_utf16_index(&text, start)..char_to_utf16_index(&text, end));
+        Some(text.chars().skip(start).take(end - start).collect())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let field = self.state.edit.field?;
+        let text = self.state.field_text(field)?.to_string();
+        let range = if self.state.edit.select_all {
+            0..char_to_utf16_index(&text, text.chars().count())
+        } else {
+            let cursor = char_to_utf16_index(&text, self.state.edit.cursor);
+            cursor..cursor
+        };
+        Some(UTF16Selection {
+            range,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        None
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(field) = self.state.edit.field else {
+            return;
+        };
+        match range {
+            None => self.state.edit_insert_at_cursor(text),
+            Some(range) => {
+                let current = self.state.field_text(field).unwrap_or("").to_string();
+                let start = utf16_to_char_index(&current, range.start);
+                let end = utf16_to_char_index(&current, range.end).max(start);
+                if let Some(value) = self.state.field_mut(field) {
+                    let begin = crate::state::char_to_byte(value, start);
+                    let finish = crate::state::char_to_byte(value, end);
+                    value.replace_range(begin..finish, text);
+                }
+                self.state.edit.cursor = start + text.chars().count();
+                self.state.edit.select_all = false;
+            }
+        }
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        _new_selected_range: Option<std::ops::Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // 不单独维护 marked range：组字文本直接写入，候选窗仍由系统的 IME 负责。
+        self.replace_text_in_range(range, new_text, window, cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: std::ops::Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: gpui::Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+
+    fn text_length_utf16(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let field = self.state.edit.field?;
+        let text = self.state.field_text(field)?;
+        Some(text.encode_utf16().count())
+    }
+}
+
 impl Render for LumenApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = LIGHT;
@@ -2928,9 +4086,35 @@ impl Render for LumenApp {
         let notice = self.state.notice.clone();
 
         let root_focus = self.root_focus.clone();
+        // 窗口标题跟着压缩包层级走：既方便用户在任务栏辨认（尤其是嵌套包），
+        // 也让 E2E 在「界面文字不可见」时仍能判断当前状态。
+        let title = self.desired_window_title();
+        if self.window_title != title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         // 面板关闭后焦点可能还停在已卸载的输入框上，导致全局快捷键全部失效（QA-017）；
         // 只要没有面板，就把焦点收回根视图。
         if self.state.sheet.is_none() && !root_focus.is_focused(window) {
+            cx.focus_self(window);
+        }
+        // 面板打开即聚焦主输入框：用户可以直接打字，不必先点一下（报告 §3.4）。
+        if let Some(field) = self.state.sheet_primary_field() {
+            // 只有「焦点已经在本面板的某个字段上」时才保持不动。否则可能停在上一张面板
+            // （例如打开失败后切到密码面板、打开面板切到解压面板），打字就落到看不见的框里。
+            let ready = self
+                .state
+                .edit
+                .field
+                .filter(|current| self.state.sheet_fields().contains(current))
+                .is_some_and(|current| self.focus_for(current).is_focused(window));
+            if !ready && !self.focus_for(field).is_focused(window) {
+                let handle = self.focus_for(field).clone();
+                window.focus(&handle, cx);
+                self.state.focus_field(field);
+            }
+        } else if self.state.sheet.is_some() && !root_focus.is_focused(window) {
+            // 冲突面板没有输入框：焦点收回根视图，Enter 才会落到「开始解压」。
             cx.focus_self(window);
         }
 
@@ -2957,6 +4141,16 @@ impl Render for LumenApp {
             .on_action(cx.listener(Self::on_go_up))
             .on_action(cx.listener(Self::on_go_back))
             .on_action(cx.listener(Self::on_go_forward))
+            .on_action(cx.listener(Self::on_close_archive))
+            .on_action(cx.listener(Self::on_go_home))
+            .on_action(cx.listener(Self::on_sort_by_name))
+            .on_action(cx.listener(Self::on_sort_by_size))
+            .on_action(cx.listener(Self::on_sort_by_modified))
+            .on_action(cx.listener(Self::on_toggle_folders_first))
+            .on_action(cx.listener(Self::on_policy_ask))
+            .on_action(cx.listener(Self::on_policy_replace))
+            .on_action(cx.listener(Self::on_policy_keep_both))
+            .on_action(cx.listener(Self::on_policy_skip))
             .on_drop(cx.listener(Self::on_drop))
             .child(self.title_bar(window, &theme, cx))
             .child(components::separator(&theme))
@@ -2972,11 +4166,13 @@ impl Render for LumenApp {
 
         if tasks_open && !overlay_busy {
             root = root.child(gpui::deferred(
-                div()
-                    .absolute()
-                    .right(px(24.0))
-                    .bottom(px(132.0))
-                    .child(self.task_panel(&theme, cx)),
+                div().absolute().right(px(24.0)).bottom(px(132.0)).child(
+                    div()
+                        .with_animation("task-panel", crate::animation::pop(), |element, delta| {
+                            element.opacity(delta.min(1.0)).mt(px((1.0 - delta) * 12.0))
+                        })
+                        .child(self.task_panel(&theme, cx)),
+                ),
             ));
         }
 
@@ -2985,12 +4181,22 @@ impl Render for LumenApp {
                 root = root.child(gpui::deferred(
                     div()
                         .absolute()
-                        .left(px(0.0))
-                        .right(px(0.0))
+                        .left(px(16.0))
+                        .right(px(16.0))
                         .bottom(px(72.0))
                         .flex()
                         .justify_center()
-                        .child(self.toast(&notice, &theme, cx)),
+                        .child(
+                            div()
+                                .with_animation(
+                                    "toast-in",
+                                    crate::animation::pop(),
+                                    |element, delta| {
+                                        element.opacity(delta.min(1.0)).mb(px((1.0 - delta) * 16.0))
+                                    },
+                                )
+                                .child(self.toast(&notice, &theme, cx)),
+                        ),
                 ));
             }
         }
@@ -2999,11 +4205,170 @@ impl Render for LumenApp {
             root = root.child(self.sheet_overlay(window, &theme, cx));
         }
         if preview_open {
-            root = root.child(self.preview_overlay(&theme, cx));
+            root = root.child(self.preview_overlay(window, &theme, cx));
         }
+
+        // 窗口缩放命中区：4 条边 + 4 个角（报告 §2.1）。放在最上层，面板打开时也能缩放。
+        root = root.children(self.resize_edges(cx));
 
         root
     }
+}
+
+impl LumenApp {
+    /// 8 个方向的缩放命中区，鼠标按下即交给平台处理。
+    fn resize_edges(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use gpui::ResizeEdge;
+        const EDGE: f32 = 5.0;
+        const CORNER: f32 = 12.0;
+        let mut edges: Vec<gpui::AnyElement> = Vec::new();
+        let mut zone = |id: &'static str,
+                        edge: ResizeEdge,
+                        left: Option<f32>,
+                        right: Option<f32>,
+                        top: Option<f32>,
+                        bottom: Option<f32>,
+                        width: Option<f32>,
+                        height: Option<f32>| {
+            let mut zone = div().id(id).absolute();
+            if let Some(left) = left {
+                zone = zone.left(px(left));
+            }
+            if let Some(right) = right {
+                zone = zone.right(px(right));
+            }
+            if let Some(top) = top {
+                zone = zone.top(px(top));
+            }
+            if let Some(bottom) = bottom {
+                zone = zone.bottom(px(bottom));
+            }
+            if let Some(width) = width {
+                zone = zone.w(px(width));
+            }
+            if let Some(height) = height {
+                zone = zone.h(px(height));
+            }
+            edges.push(
+                zone.on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |_, _, window, _| {
+                        // 同上：Windows 上由平台层用 WM_NCLBUTTONDOWN + HT* 交回系统缩放。
+                        if !platform_window::begin_resize(resize_edge(edge)) {
+                            window.start_window_resize(edge);
+                        }
+                    }),
+                )
+                .into_any_element(),
+            );
+        };
+        zone(
+            "resize-n",
+            ResizeEdge::Top,
+            Some(EDGE),
+            Some(EDGE),
+            Some(0.0),
+            None,
+            None,
+            Some(EDGE),
+        );
+        zone(
+            "resize-s",
+            ResizeEdge::Bottom,
+            Some(EDGE),
+            Some(EDGE),
+            None,
+            Some(0.0),
+            None,
+            Some(EDGE),
+        );
+        zone(
+            "resize-w",
+            ResizeEdge::Left,
+            Some(0.0),
+            None,
+            Some(EDGE),
+            Some(EDGE),
+            Some(EDGE),
+            None,
+        );
+        zone(
+            "resize-e",
+            ResizeEdge::Right,
+            None,
+            Some(0.0),
+            Some(EDGE),
+            Some(EDGE),
+            Some(EDGE),
+            None,
+        );
+        zone(
+            "resize-nw",
+            ResizeEdge::TopLeft,
+            Some(0.0),
+            None,
+            Some(0.0),
+            None,
+            Some(CORNER),
+            Some(CORNER),
+        );
+        zone(
+            "resize-ne",
+            ResizeEdge::TopRight,
+            None,
+            Some(0.0),
+            Some(0.0),
+            None,
+            Some(CORNER),
+            Some(CORNER),
+        );
+        zone(
+            "resize-sw",
+            ResizeEdge::BottomLeft,
+            Some(0.0),
+            None,
+            None,
+            Some(0.0),
+            Some(CORNER),
+            Some(CORNER),
+        );
+        zone(
+            "resize-se",
+            ResizeEdge::BottomRight,
+            None,
+            Some(0.0),
+            None,
+            Some(0.0),
+            Some(CORNER),
+            Some(CORNER),
+        );
+        edges
+    }
+}
+
+/// UTF-16 下标（GPUI 文本协议）→ 字符下标。
+fn utf16_to_char_index(text: &str, utf16: usize) -> usize {
+    let mut units = 0;
+    for (index, ch) in text.chars().enumerate() {
+        if units >= utf16 {
+            return index;
+        }
+        units += ch.len_utf16();
+    }
+    text.chars().count()
+}
+
+/// 字符下标 → UTF-16 下标。
+fn char_to_utf16_index(text: &str, char_index: usize) -> usize {
+    text.chars().take(char_index).map(char::len_utf16).sum()
+}
+
+/// 估算文本像素宽度（13px 字号）：ASCII 约 7.2px，CJK/emoji 约 13px。
+fn approx_text_width(text: &str, chars: usize) -> f32 {
+    text.chars()
+        .take(chars)
+        .map(|ch| if ch.is_ascii() { 7.2 } else { 13.0 })
+        .sum()
 }
 
 /// 预览用的图片格式：按扩展名映射到渲染管线支持的解码器。
@@ -3035,9 +4400,9 @@ fn key_bindings() -> Vec<KeyBinding> {
     #[cfg(target_os = "macos")]
     {
         bindings.extend([
-            KeyBinding::new("cmd-a", SelectAllEntries, None),
             KeyBinding::new("cmd-o", OpenSheet, None),
             KeyBinding::new("cmd-n", NewArchive, None),
+            KeyBinding::new("cmd-w", CloseArchive, None),
             KeyBinding::new("cmd-alt-i", ToggleInspector, None),
             KeyBinding::new("cmd-t", ToggleTaskCenter, None),
             KeyBinding::new("cmd-1", ViewIcons, None),
@@ -3045,14 +4410,22 @@ fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("cmd-up", GoUpAction, None),
             KeyBinding::new("cmd-[", GoBackAction, None),
             KeyBinding::new("cmd-]", GoForwardAction, None),
+            KeyBinding::new("cmd-shift-1", SortByName, None),
+            KeyBinding::new("cmd-shift-2", SortBySize, None),
+            KeyBinding::new("cmd-shift-3", SortByModified, None),
+            KeyBinding::new("cmd-shift-0", ToggleFoldersFirst, None),
+            KeyBinding::new("alt-1", PolicyAsk, None),
+            KeyBinding::new("alt-2", PolicyReplace, None),
+            KeyBinding::new("alt-3", PolicyKeepBoth, None),
+            KeyBinding::new("alt-4", PolicySkip, None),
         ]);
     }
     #[cfg(not(target_os = "macos"))]
     {
         bindings.extend([
-            KeyBinding::new("ctrl-a", SelectAllEntries, None),
             KeyBinding::new("ctrl-o", OpenSheet, None),
             KeyBinding::new("ctrl-n", NewArchive, None),
+            KeyBinding::new("ctrl-w", CloseArchive, None),
             KeyBinding::new("ctrl-alt-i", ToggleInspector, None),
             KeyBinding::new("ctrl-t", ToggleTaskCenter, None),
             KeyBinding::new("ctrl-1", ViewIcons, None),
@@ -3060,6 +4433,14 @@ fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("alt-up", GoUpAction, None),
             KeyBinding::new("alt-left", GoBackAction, None),
             KeyBinding::new("alt-right", GoForwardAction, None),
+            KeyBinding::new("ctrl-shift-1", SortByName, None),
+            KeyBinding::new("ctrl-shift-2", SortBySize, None),
+            KeyBinding::new("ctrl-shift-3", SortByModified, None),
+            KeyBinding::new("ctrl-shift-0", ToggleFoldersFirst, None),
+            KeyBinding::new("alt-1", PolicyAsk, None),
+            KeyBinding::new("alt-2", PolicyReplace, None),
+            KeyBinding::new("alt-3", PolicyKeepBoth, None),
+            KeyBinding::new("alt-4", PolicySkip, None),
         ]);
     }
     bindings
@@ -3068,4 +4449,18 @@ fn key_bindings() -> Vec<KeyBinding> {
 /// 面板子元素统一收集为 `AnyElement`，避免各分支返回类型互相打架。
 fn push_child(children: &mut Vec<gpui::AnyElement>, element: impl IntoElement) {
     children.push(element.into_any_element());
+}
+
+/// 把 GPUI 的缩放边映射成平台层的缩放边。
+fn resize_edge(edge: gpui::ResizeEdge) -> platform_window::ResizeEdge {
+    match edge {
+        gpui::ResizeEdge::Top => platform_window::ResizeEdge::Top,
+        gpui::ResizeEdge::Bottom => platform_window::ResizeEdge::Bottom,
+        gpui::ResizeEdge::Left => platform_window::ResizeEdge::Left,
+        gpui::ResizeEdge::Right => platform_window::ResizeEdge::Right,
+        gpui::ResizeEdge::TopLeft => platform_window::ResizeEdge::TopLeft,
+        gpui::ResizeEdge::TopRight => platform_window::ResizeEdge::TopRight,
+        gpui::ResizeEdge::BottomLeft => platform_window::ResizeEdge::BottomLeft,
+        gpui::ResizeEdge::BottomRight => platform_window::ResizeEdge::BottomRight,
+    }
 }

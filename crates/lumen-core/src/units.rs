@@ -129,6 +129,23 @@ pub fn timestamp_from_parts(
         + second as i64
 }
 
+/// Unix 时间戳 → `(年, 月, 日, 时, 分, 秒)`（UTC）。
+///
+/// 写入 ZIP 条目时间时需要把文件系统时间换算回 DOS 的「年月日时分秒」，
+/// 与 [`timestamp_from_parts`] 互为逆运算。
+pub fn utc_parts(seconds: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
+    let secs_of_day = seconds.rem_euclid(86_400);
+    (
+        year,
+        month,
+        day,
+        (secs_of_day / 3_600) as u32,
+        ((secs_of_day % 3_600) / 60) as u32,
+        (secs_of_day % 60) as u32,
+    )
+}
+
 /// Howard Hinnant 的 civil_from_days 算法（UTC，无闰秒）。
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
