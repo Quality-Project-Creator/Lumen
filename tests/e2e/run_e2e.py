@@ -31,11 +31,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e_driver as drv  # noqa: E402
 import make_data  # noqa: E402
 
+# 立刻把输出切成 UTF-8：Windows runner 默认 cp1252，中文 print 会直接抛异常退出。
+drv.force_utf8_output()
+
 TITLE_HEIGHT = 52
 BREADCRUMB_HEIGHT = 40
 LIST_HEADER_HEIGHT = 28
 ROW_HEIGHT = 32
 CONTENT_PADDING = 16
+
+# 等待预算：单个动作最多等这么久。首轮 macOS 每个失败用例都等满 90s，
+# 15 个失败把整轮拖到 21 分钟；收紧后失败仍然是失败，只是更快给出结论。
+WAIT_TREE_SECONDS = 45.0
+WAIT_CREATE_SECONDS = 45.0
+WAIT_OPEN_SECONDS = 25.0
+WAIT_HOME_SECONDS = 12.0
 
 POLICY_KEYS = {
     "ask": "alt+1",
@@ -85,17 +95,24 @@ class Harness:
         self.process: subprocess.Popen | None = None
         self.input = drv.Input()
         self.shot = drv.Screenshot(self.shots_dir)
-        self.recorder = drv.Recorder(self.artifacts / "video", f"e2e-{sys.platform}")
+        self.recorder = drv.Recorder(
+            self.artifacts / "video", f"e2e-{sys.platform}", self.shots_dir
+        )
         self.case_steps: list[str] = []
         self.case_name = "startup"
         self.window: drv.Window | None = None
         self.keep_open = keep_open
         self.startup_rect: drv.Window | None = None
+        # 应用日志当成状态探针：无头环境看不到界面文字，日志能给出「开始解压/失败原因」。
+        self.log_path = drv.lumen_log_path()
+        self.log_offset = 0
+        self._log_error: str | None = None
 
     # -- 生命周期 ---------------------------------------------------------
     def launch(self) -> None:
         env = os.environ.copy()
         env.setdefault("RUST_BACKTRACE", "1")
+        self.log_offset = self._log_size()
         self.process = subprocess.Popen(
             [str(self.exe)],
             env=env,
@@ -106,6 +123,65 @@ class Harness:
         self.startup_rect = self.window
         self.sleep(1.2)
         self.log(f"窗口已就绪：{self.window.title} {self.window.width}x{self.window.height}")
+
+    def _log_size(self) -> int:
+        try:
+            return self.log_path.stat().st_size
+        except OSError:
+            return 0
+
+    def read_log_tail(self) -> str:
+        """读取本次运行新产生的日志（从启动时的偏移开始）。"""
+        try:
+            size = self.log_path.stat().st_size
+        except OSError:
+            return ""
+        if size <= self.log_offset:
+            return ""
+        try:
+            with self.log_path.open("r", encoding="utf-8", errors="replace") as handle:
+                handle.seek(self.log_offset)
+                return handle.read()
+        except OSError:
+            return ""
+
+    def reset_log_cursor(self) -> None:
+        self.log_offset = self._log_size()
+        self._log_error = None
+
+    def log_problem(self, kinds: tuple[str, ...] = ("解压失败", "创建压缩包失败", "打开压缩包失败")) -> str | None:
+        """本用例开始后应用记录的失败行（用于快速失败，而不是干等超时）。
+
+        「需要密码（OPEN-04）」是正常流程（随后会弹密码面板），不算失败。
+        """
+        text = self.read_log_tail()
+        for line in reversed(text.splitlines()):
+            if not any(kind in line for kind in kinds):
+                continue
+            if "OPEN-04" in line:
+                continue
+            return line.strip()
+        return None
+
+    def log_error_since_case(self) -> str | None:
+        return self.log_problem(("打开压缩包失败",))
+
+    def wait_title(self, needle: str, timeout: float = WAIT_OPEN_SECONDS, description: str = "") -> None:
+        """等窗口标题出现关键字（`Lumen — basic.zip`）。"""
+        drv.wait_until(
+            lambda: needle in (drv.find_window_now() or self.rect()).title,
+            timeout,
+            0.25,
+            description or f"等待窗口标题包含 {needle}",
+        )
+
+    def wait_title_home(self, timeout: float = WAIT_HOME_SECONDS) -> None:
+        drv.wait_until(
+            lambda: (drv.find_window_now() or self.rect()).title.strip() == "Lumen",
+            timeout,
+            0.25,
+            "等待回到首页（窗口标题恢复为 Lumen）",
+        )
 
     def shutdown(self) -> None:
         if not self.process:
@@ -180,26 +256,52 @@ class Harness:
 
     # -- 业务动作 ---------------------------------------------------------
     def home(self) -> None:
-        """回到首页：Esc 清面板/选择/目录，Ctrl+W 关闭压缩包。"""
+        """回到首页：Esc 清面板/选择/目录，Ctrl+W 关闭压缩包。
+
+        用窗口标题当判据（标题里有压缩包名），比自己数按键更可靠。
+        """
         self.key("escape")
         self.key("escape")
         self.key("ctrl+w")
-        self.sleep(0.4)
-        # 上一个用例若在后台留下打开/解压任务，收尾时可能又弹出面板；再清一轮保证起点干净。
-        self.key("escape")
-        self.sleep(0.3)
+        try:
+            self.wait_title_home()
+        except TimeoutError:
+            # 后台任务收尾时可能又弹面板；再清一轮，仍不行就让后续步骤自然失败。
+            self.key("escape")
+            self.key("ctrl+w")
+            self.wait_title_home()
+        self.sleep(0.2)
 
-    def open_archive(self, path: Path, password: str | None = None, settle: float = 1.0) -> None:
+    def open_archive(
+        self,
+        path: Path,
+        password: str | None = None,
+        settle: float = 0.0,
+        expect_failure: bool = False,
+    ) -> None:
         self.key("ctrl+o")
         self.sleep(0.4)
         self.key("ctrl+a")
         self.type(str(path))
         self.key("enter")
-        self.sleep(0.7)
         if password is not None:
             # 头部加密：密码面板打开即聚焦输入框，直接输入并回车。
+            self.sleep(0.8)
             self.type(password)
             self.key("enter")
+        if expect_failure:
+            # 错误面板出现即可（失败用例不断言标题）。
+            self.sleep(0.8)
+            self.log(f"打开（预期失败）：{path.name}")
+            return
+        # 打开成功会关闭面板并把压缩包名写进窗口标题；失败会带应用日志原因。
+        try:
+            self.wait_title(path.name)
+        except TimeoutError as error:
+            reason = self.log_error_since_case()
+            raise TimeoutError(
+                f"打开 {path.name} 未完成{'（应用日志：' + reason + '）' if reason else ''}"
+            ) from error
         self.sleep(settle)
         self.log(f"打开：{path.name}")
 
@@ -218,21 +320,25 @@ class Harness:
         self.key(POLICY_KEYS[policy])
         self.sleep(0.2)
 
-    def wait_tree(self, destination: Path, entries: list[dict], timeout: float = 90.0) -> Path:
+    def wait_tree(self, destination: Path, entries: list[dict], timeout: float = WAIT_TREE_SECONDS) -> Path:
         expected = [entry for entry in entries if not entry.get("dir")]
-
-        def ready() -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            # 应用自己记录了解压失败原因，一旦出现就立刻失败，不浪费时间等超时。
+            failure = self.log_problem(("解压失败",))
+            if failure:
+                raise AssertionError(f"应用记录解压失败：{failure}")
             base = _find_tree_base(destination, expected)
-            if base is None:
-                return False
-            return all((base / entry["path"]).exists() for entry in expected)
-
-        drv.wait_until(ready, timeout, 0.3, f"等待解压产物 {destination}")
-        # 再等一拍，避免文件刚出现但仍在写入。
-        self.sleep(0.4)
-        base = _find_tree_base(destination, expected)
-        assert base is not None, f"找不到解压根目录：{destination}"
-        return base
+            if base is not None and all(_entry_present(base, entry) for entry in expected):
+                # 再等一拍，避免文件刚出现但仍在写入。
+                self.sleep(0.4)
+                base = _find_tree_base(destination, expected)
+                assert base is not None, f"找不到解压根目录：{destination}"
+                return base
+            time.sleep(0.3)
+        failure = self.log_problem(("解压失败",))
+        suffix = f"（应用日志：{failure}）" if failure else ""
+        raise TimeoutError(f"等待超时：等待解压产物 {destination}{suffix}")
 
     def verify_tree(self, destination: Path, entries: list[dict]) -> int:
         base = self.wait_tree(destination, entries)
@@ -456,19 +562,20 @@ def empty_and_dirs(h: Harness) -> str:
 def corrupt_and_unsupported(h: Harness) -> str:
     h.open_archive(h.data / "archives" / "basic.zip")
     h.key("ctrl+2")
-    h.open_archive(h.data / "archives" / "corrupt.zip")
-    h.sleep(0.8)
+    h.open_archive(h.data / "archives" / "corrupt.zip", expect_failure=True)
     h.screenshot("corrupt")
+    # 错误面板打开时标题应已清空（不残留上一个包名，报告 §3.3）。
+    assert "basic.zip" not in h.rect().title, f"错误态仍显示旧包名：{h.rect().title}"
     h.key("escape")
-    h.open_archive(h.data / "archives" / "unsupported.rar")
-    h.sleep(0.8)
+    h.open_archive(h.data / "archives" / "unsupported.rar", expect_failure=True)
     h.screenshot("unsupported")
+    assert "corrupt.zip" not in h.rect().title, f"错误态仍显示旧包名：{h.rect().title}"
     h.key("escape")
     # 错误后仍能打开正常包，说明状态没有卡死。
     h.open_archive(h.data / "archives" / "basic.zip")
     h.key("ctrl+2")
     h.screenshot("recovered")
-    return "错误路径可恢复"
+    return "错误路径可恢复，标题不残留旧包"
 
 
 @case("encrypted_zip", "ZipCrypto 加密 ZIP：密码解压", ["password"])
@@ -737,8 +844,17 @@ def create_zip(h: Harness) -> str:
     h.type(str(destination))
     h.key("enter")
     target = destination / "myzip.zip"
-    drv.wait_until(lambda: target.exists() and target.stat().st_size > 0, 60, 0.3, "等待新建 ZIP")
-    h.sleep(0.8)
+    deadline = time.time() + WAIT_CREATE_SECONDS
+    while True:
+        failure = h.log_problem(("创建压缩包失败",))
+        if failure:
+            raise AssertionError(f"应用记录创建失败：{failure}")
+        if target.exists() and target.stat().st_size > 0:
+            break
+        if time.time() > deadline:
+            raise TimeoutError(f"等待超时：等待新建 ZIP {target}")
+        time.sleep(0.3)
+    h.sleep(0.6)
     h.screenshot("created")
     with zipfile.ZipFile(target) as archive:
         names = sorted(archive.namelist())
@@ -840,6 +956,7 @@ def run_case(harness: Harness, item: Case) -> dict:
     }
     print(f"\n=== {item.name} ===", flush=True)
     try:
+        harness.reset_log_cursor()
         harness.home()
         detail = item.func(harness)
         if isinstance(detail, str) and detail.startswith("SKIP"):
@@ -883,7 +1000,8 @@ def write_reports(artifacts: Path, payload: dict) -> None:
         f"- 开始：{payload['started']}　耗时：{payload['duration']}s",
         f"- 应用：`{payload['exe']}`",
         f"- 权限：`{json.dumps(payload['permissions'], ensure_ascii=False)}`",
-        f"- 录像：`{payload.get('video') or '无'}`",
+        f"- 录像：`{payload.get('video') or '无'}`"
+        + (f"（{'; '.join(payload.get('video_notes') or [])}）" if payload.get("video_notes") else ""),
         "",
         "| 用例 | 结果 | 耗时(s) | 说明 / 失败原因 |",
         "| --- | --- | --- | --- |",
@@ -1005,6 +1123,7 @@ def main() -> int:
         if harness.recorder.path.exists()
         else None,
         "video_error": video_error,
+        "video_notes": harness.recorder.notes,
         "cases": cases,
         "summary": summary,
     }

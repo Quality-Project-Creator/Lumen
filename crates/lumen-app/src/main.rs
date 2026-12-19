@@ -62,7 +62,12 @@ fn main() {
             },
             {
                 let initial = initial.clone();
-                move |_, cx| cx.new(move |cx| LumenApp::new(initial, cx))
+                move |window, cx| {
+                    // macOS 上 `NSApp.activate` 只把应用提到前台，窗口本身还要 makeKeyAndOrderFront，
+                    // 否则键盘事件不会进来（E2E 首轮 macOS 全部用例都卡在「输入无效」）。
+                    window.activate_window();
+                    cx.new(move |cx| LumenApp::new(initial, cx))
+                }
             },
         )
         .detach_and_log_err_with_backtrace(cx);

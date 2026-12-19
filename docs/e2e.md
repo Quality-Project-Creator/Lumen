@@ -133,6 +133,16 @@ caffeinate -dimsu .venv-e2e/bin/python tests/e2e/run_e2e.py \
 
 只跑某个用例：`--only extract_zip,create_zip`。
 
+### 等待与状态判据
+
+- 所有等待都是轮询（0.25–0.3s），没有整段 sleep；超时上限：
+  解压产物 45s、新建 ZIP 45s、打开压缩包 25s、回首页 12s；
+- 「打开成功/回到首页」以**窗口标题**为判据：压缩包打开后标题变成
+  `Lumen — basic.zip`（嵌套包是 `Lumen — outer.zip › inner.zip`），回首页恢复 `Lumen`；
+- 「解压/创建失败」以应用自己的日志为判据：一旦出现 `解压失败`/`创建压缩包失败`
+  立即失败并带上错误码与原因，不再干等超时（`OPEN-04 需要密码` 属正常流程，已排除）；
+- 这两条让失败用例的耗时从 ~96s 降到几秒，避免一个失败拖垮整轮。
+
 ## 7. CI 迭代调试设计
 
 Windows/macOS runner 无法在本地预演，因此脚本按“可在 CI 里迭代”设计：
@@ -164,7 +174,20 @@ Windows / macOS 由本工作流在托管 runner 上首次执行；前 3 次运�
 runner 的实际分辨率/权限调整环境变量（见「已知限制」），这些都由报告里的
 失败原因与截图直接定位。
 
-## 8. 已知限制
+## 8. 首轮三平台真机跑的结论与修复
+
+首轮 CI（run 50507407983）暴露的问题和对应修复：
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| Windows job 0 用例、进程直接退出 | runner 的 stdout 是 cp1252，脚本启动时打印的中文「权限/环境」触发 `UnicodeEncodeError` | 脚本入口 `force_utf8_output()` 把 stdout/stderr 重配为 UTF-8；workflow 设 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1` |
+| macOS 15 个用例超时 | 驱动用「keyCode 0 + Unicode 串」打字，而 GPUI 的 macOS 后端用 `NSEvent.keyCode` + `UCKeyTranslate` 算字符 → 输入全变成 `a`，路径无效 | 驱动改为发送真实键码（ASCII 全表 + Shift），非 ASCII 走系统剪贴板 + ⌘V |
+| macOS 界面一个字都没有（截图纯色块） | `gpui_platform_macos` 默认关闭 `font-kit`，字体发现被编译掉 | `gpui-platform` 显式开启 `font-kit` feature |
+| macOS 键盘事件不稳定 | 只调了 `cx.activate(true)`，窗口没 `makeKeyAndOrderFront` | 建窗时 `window.activate_window()` |
+| macOS 录像 0 字节 | `avfoundation` 在无显示设备的 runner 上抓不到帧 | 改成 `screencapture -x` 定时抓帧（`sips -Z 1280` 缩图）→ 结束后 ffmpeg 合成 mp4；仍失败则用运行期关键截图拼幻灯片，保证 artifact 里有可播放视频 |
+| 整轮 1286s 逼近超时 | 每个失败用例都等满 90s | 收紧到 25–45s，并用「窗口标题 + 应用日志」做状态判据，失败立刻带原因退出 |
+
+## 9. 已知限制
 
 - Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
   输入可能被丢弃；CI 的普通用户会话不受影响。
@@ -175,8 +198,9 @@ runner 的实际分辨率/权限调整环境变量（见「已知限制」），
   带窗口装饰偏移，openbox 下差 24px，直接用会把点击整体下移一行）。
 - Linux 的按键名要按 X11 keysym 映射（`enter` → `Return` 等）；否则
   `XStringToKeysym("enter")` 返回 NoSymbol，事件到应用里变成 `nosymbol`，回车失效。
-- macOS 的 `avfoundation` 设备编号在不同 runner 上可能不同；录像失败会在
-  `video_error` 里说明，但不会掩盖键鼠用例的失败。
+- macOS 的录像不走 `avfoundation`（无显示设备的 runner 上抓不到帧），而是
+  `screencapture` 抓帧 + ffmpeg 合成；两者都失败时退回「关键截图拼幻灯片」，
+  并在报告的 `video_notes` 里写明出处。
 - 自动化用键盘优先（Ctrl+O / Ctrl+N / Enter / Tab / Alt+方向），
   只有列表行选择、窗口拖动等必须用鼠标；UI 布局大改时只需更新 `run_e2e.py`
   顶部的尺寸常量（标题栏 52 / 面包屑 40 / 表头 28 / 行高 32）。

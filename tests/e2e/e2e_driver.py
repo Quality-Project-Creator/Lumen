@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,36 @@ from pathlib import Path
 IS_WINDOWS = sys.platform.startswith("win")
 IS_MACOS = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
+
+
+def force_utf8_output() -> None:
+    """把 stdout/stderr 固定成 UTF-8。
+
+    GitHub 的 Windows runner 默认是 cp1252，脚本里任何中文 print 都会抛
+    `UnicodeEncodeError` 并直接终止（首轮 Windows job 就这样 0 用例退出）。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - 某些重定向流不支持重配置
+            pass
+
+
+force_utf8_output()
+
+
+def lumen_log_path() -> Path:
+    """应用日志位置（与 `lumen_platform::env::log_dir` 保持一致）。"""
+    if IS_WINDOWS:
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return base / "Lumen" / "logs" / "lumen.log"
+    if IS_MACOS:
+        return Path.home() / "Library" / "Logs" / "Lumen" / "lumen.log"
+    base = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+    return base / "lumen" / "logs" / "lumen.log"
 
 
 @dataclass
@@ -427,7 +458,7 @@ class Input:
         time.sleep(delay)
 
     def type_text(self, text: str) -> None:
-        """逐字符输入（支持中文/emoji）。"""
+        """逐字符输入（ASCII 走真实键码，非 ASCII 走系统剪贴板）。"""
         if IS_WINDOWS:
             for char in text:
                 for is_down in (True, False):
@@ -435,12 +466,13 @@ class Input:
                 time.sleep(0.01)
             return
         if IS_MACOS:
-            for char in text:
-                for is_down in (True, False):
-                    event = self.quartz.CGEventCreateKeyboardEvent(None, 0, is_down)
-                    self.quartz.CGEventKeyboardSetUnicodeString(event, len(char), char)
-                    self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
-                time.sleep(0.01)
+            if all(ord(char) < 128 for char in text):
+                self._mac_type_ascii(text)
+            else:
+                # 中文/emoji 没有稳定的键码：写系统剪贴板再按 ⌘V（应用会走粘贴分支）。
+                subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
+                self.hotkey("cmd+v")
+                time.sleep(0.1)
             return
         xdotool = shutil.which("xdotool")
         if xdotool:
@@ -450,6 +482,26 @@ class Input:
             )
         else:
             raise RuntimeError("Linux 上输入文本需要 xdotool")
+
+    def _mac_type_ascii(self, text: str) -> None:
+        """按物理键码逐个敲字符。
+
+        GPUI 的 macOS 后端用 `NSEvent.keyCode` + `UCKeyTranslate` 算字符，
+        不读 `CGEventKeyboardSetUnicodeString` 写入的内容；用「keyCode 0 + Unicode 串」
+        打字会全部变成 `a`。所以这里必须发真实键码（必要时带 Shift）。
+        """
+        for char in text:
+            entry = _mac_ascii_key(char)
+            if entry is None:
+                raise RuntimeError(f"macOS 键位表缺少字符：{char!r}")
+            code, shift = entry
+            flags = self.quartz.kCGEventFlagMaskShift if shift else 0
+            for is_down in (True, False):
+                event = self.quartz.CGEventCreateKeyboardEvent(None, code, is_down)
+                if flags:
+                    self.quartz.CGEventSetFlags(event, flags)
+                self.quartz.CGEventPost(self.quartz.kCGHIDEventTap, event)
+            time.sleep(0.012)
 
     def key(self, name: str) -> None:
         self.hotkey(name)
@@ -554,6 +606,37 @@ def _x11_key_name(key: str) -> str:
         "pagedown": "Next",
         "f5": "F5",
     }.get(key, key)
+
+
+def _mac_ascii_key(char: str) -> tuple[int, bool] | None:
+    """US 布局下 ASCII 字符 → (虚拟键码, 是否按 Shift)。"""
+    base = {
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+        "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24,
+        "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30,
+        "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38,
+        "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
+        " ": 49, "`": 50,
+    }
+    shifted = {
+        "_": 27, ":": 41, "\"": 39, "|": 42, "<": 43, "?": 44, ">": 47,
+        "~": 50, "{": 33, "}": 30, "+": 24, "!": 18, "@": 19, "#": 20, "$": 21,
+        "%": 23, "^": 22, "&": 28, "*": 29, "(": 25, ")": 29,
+    }
+    if char in base:
+        return base[char], False
+    if char in shifted:
+        code = shifted[char]
+        # 数字行的 ( ) 与 0/9 共用键位，这里直接按字符本身判断更可靠。
+        if char == "(":
+            return 25, True
+        if char == ")":
+            return 29, True
+        return code, True
+    if char.isalpha() and char.isupper():
+        return base[char.lower()], True
+    return None
 
 
 def _windows_vk(key: str) -> int:
@@ -760,31 +843,40 @@ def _capture_command(ffmpeg: str, path: Path) -> list[str] | None:
 
 
 class Recorder:
-    """全程录屏：gdigrab / x11grab / avfoundation。"""
+    """全程录屏。
 
-    def __init__(self, out_dir: Path, name: str) -> None:
+    - Windows/Linux：ffmpeg 实时抓屏（gdigrab / x11grab）。
+    - macOS：`avfoundation` 在无显示器的 runner 上会产出 0 字节文件，
+      所以改用 `screencapture -x` 定时抓帧，结束后用 ffmpeg 合成 mp4。
+    - 兜底：任何平台只要最终 mp4 缺失/为空，就用运行期间的截图拼一段可播放视频。
+    """
+
+    def __init__(self, out_dir: Path, name: str, shots_dir: Path | None = None) -> None:
         self.out_dir = out_dir
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.out_dir / f"{name}.mp4"
+        self.frames_dir = self.out_dir / f"{name}-frames"
         self.process: subprocess.Popen | None = None
+        self.shots_dir = shots_dir
         self.error: str | None = None
+        self.notes: list[str] = []
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
+    # -- 生命周期 ---------------------------------------------------------
     def start(self) -> None:
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             self.error = "缺少 ffmpeg，无法录像"
             return
+        if IS_MACOS:
+            if shutil.which("screencapture"):
+                self._start_frames()
+            else:
+                self._start_ffmpeg(ffmpeg, ["-f", "avfoundation", "-framerate", "15", "-i", "1:none"])
+            return
         if IS_WINDOWS:
-            args = [
-                "-f",
-                "gdigrab",
-                "-framerate",
-                "15",
-                "-i",
-                "desktop",
-            ]
-        elif IS_MACOS:
-            args = ["-f", "avfoundation", "-framerate", "15", "-capture_cursor", "1", "-i", "1:none"]
+            args = ["-f", "gdigrab", "-framerate", "15", "-i", "desktop"]
         else:
             width, height = screen_size()
             args = [
@@ -797,6 +889,40 @@ class Recorder:
                 "-i",
                 os.environ.get("DISPLAY", ":99"),
             ]
+        self._start_ffmpeg(ffmpeg, args)
+
+    def stop(self) -> str | None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=10)
+            self._thread = None
+        if self.process:
+            try:
+                self.process.send_signal(signal.SIGINT)
+                try:
+                    self.process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait(timeout=5)
+            except Exception as error:  # noqa: BLE001
+                self.error = f"录像停止失败：{error}"
+            self.process = None
+
+        if not self._is_playable():
+            if self.frames_dir.exists():
+                self._encode_frames()
+        if not self._is_playable():
+            # 最后的兜底：用运行期间留下的关键截图合成幻灯片，保证 artifact 里有视频。
+            self._encode_slideshow()
+        if self._is_playable():
+            return None
+        return self.error or "录像文件为空（ffmpeg 与截图合成都失败）"
+
+    # -- 实现 -------------------------------------------------------------
+    def _is_playable(self) -> bool:
+        return self.path.exists() and self.path.stat().st_size > 1024
+
+    def _start_ffmpeg(self, ffmpeg: str, args: list[str]) -> None:
         command = [
             ffmpeg,
             "-hide_banner",
@@ -824,21 +950,118 @@ class Recorder:
             self.error = f"录像启动失败：{error}"
             self.process = None
 
-    def stop(self) -> str | None:
-        if not self.process:
-            return self.error
-        try:
-            self.process.send_signal(signal.SIGINT)
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
-        except Exception as error:  # noqa: BLE001
-            self.error = f"录像停止失败：{error}"
-        if self.path.exists() and self.path.stat().st_size > 0:
-            return None
-        return self.error or "录像文件为空（可能缺少屏幕录制权限）"
+    def _start_frames(self) -> None:
+        """macOS：用 `screencapture` 定时抓帧（不依赖 avfoundation 设备枚举）。"""
+        self.frames_dir.mkdir(parents=True, exist_ok=True)
+        screencapture = shutil.which("screencapture")
+        assert screencapture is not None
+        sips = shutil.which("sips")
+
+        def loop() -> None:
+            index = 0
+            while not self._stop.is_set():
+                index += 1
+                target = self.frames_dir / f"frame-{index:05d}.png"
+                try:
+                    subprocess.run(
+                        [screencapture, "-x", "-t", "png", str(target)],
+                        check=False,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=10,
+                    )
+                    # 缩到 1280 宽再编码：原始 Retina 截图会让帧目录上 GB。
+                    if sips and target.exists():
+                        subprocess.run(
+                            [sips, "-Z", "1280", str(target)],
+                            check=False,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=10,
+                        )
+                except Exception:  # noqa: BLE001 - 抓帧失败不应中断用例
+                    pass
+                self._stop.wait(0.6)
+
+        self._thread = threading.Thread(target=loop, daemon=True, name="e2e-frames")
+        self._thread.start()
+
+    def _encode_frames(self) -> None:
+        ffmpeg = shutil.which("ffmpeg")
+        frames = sorted(self.frames_dir.glob("frame-*.png"))
+        if not ffmpeg or not frames:
+            self.notes.append("没有可用帧")
+            return
+        result = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-framerate",
+                "3",
+                "-i",
+                str(self.frames_dir / "frame-%05d.png"),
+                # 尺寸必须是偶数，否则 libx264 拒绝编码。
+                "-vf",
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                str(self.path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            self.notes.append(f"帧合成失败：{result.stderr.strip()[:400]}")
+        else:
+            # 帧目录可能上 GB，压成 mp4 后就没必要留着；失败时保留以便排查。
+            shutil.rmtree(self.frames_dir, ignore_errors=True)
+
+    def _encode_slideshow(self) -> None:
+        """用关键截图拼一段 3 fps 的 mp4（保证 artifact 里一定有可播放视频）。"""
+        ffmpeg = shutil.which("ffmpeg")
+        shots = sorted(self.shots_dir.glob("*.png")) if self.shots_dir else []
+        if not ffmpeg or not shots:
+            self.notes.append("没有可用截图")
+            return
+        seq = self.out_dir / "slideshow"
+        seq.mkdir(parents=True, exist_ok=True)
+        for index, shot in enumerate(shots, start=1):
+            shutil.copy2(shot, seq / f"shot-{index:05d}.png")
+        result = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-framerate",
+                "3",
+                "-i",
+                str(seq / "shot-%05d.png"),
+                "-vf",
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                str(self.path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            self.notes.append(f"截图合成失败：{result.stderr.strip()[:400]}")
+        else:
+            self.notes.append("录像由关键截图合成（ffmpeg 实时抓屏不可用）")
 
 
 # ---------------------------------------------------------------------------

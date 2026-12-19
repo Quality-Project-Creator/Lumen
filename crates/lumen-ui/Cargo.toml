@@ -15,6 +15,7 @@ lumen-archive.workspace = true
 lumen-platform.workspace = true
 gpui.workspace = true
 tempfile.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

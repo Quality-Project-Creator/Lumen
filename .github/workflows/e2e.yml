@@ -16,6 +16,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Windows runner 的控制台默认 cp1252：脚本里的中文输出会 UnicodeEncodeError 直接退出。
+  # 双保险：脚本自己 reconfigure，workflow 再显式指定 UTF-8。
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
 
 jobs:
   gui-e2e:
@@ -87,6 +91,9 @@ jobs:
           import e2e_driver
           print(json.dumps(e2e_driver.permission_report(), ensure_ascii=False))
           PY
+          # 录像走 `screencapture` 抓帧 + ffmpeg 合成，先确认这条链路可用。
+          screencapture -x /tmp/lumen-probe.png || true
+          ls -l /tmp/lumen-probe.png || echo "::warning::screencapture 失败（可能缺少屏幕录制权限），录像会退回截图合成"
 
       # 软件 Vulkan（lavapipe）让 GPUI 在无 GPU 的 runner 上也能出窗口；
       # 屏幕尺寸显式告知脚本，避免 xrandr 解析差异导致坐标错位。

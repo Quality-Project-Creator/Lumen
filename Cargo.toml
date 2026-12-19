@@ -62,8 +62,14 @@ open = "5"
 #
 # `gpui_platform` 需要显式开启窗口后端：不开启时 Linux 会以 headless 模式启动，
 # 进程活着但永远不显示窗口（0.3.0 的默认 feature 不含 x11/wayland）。
+#
+# `font-kit` 必须显式开启：macOS 后端默认关掉字体发现，缺了它整个界面
+# 一个字都画不出来（首轮 macOS E2E 的失败截图就是纯色块）。
 gpui = "0.3.0"
-gpui-platform = { package = "gpui_platform", version = "0.3.0", features = ["x11"] }
+gpui-platform = { package = "gpui_platform", version = "0.3.0", features = [
+    "x11",
+    "font-kit",
+] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

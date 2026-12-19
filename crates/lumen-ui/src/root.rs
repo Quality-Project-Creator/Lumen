@@ -83,6 +83,8 @@ pub struct LumenApp {
     open_focus: FocusHandle,
     password_prompt_focus: FocusHandle,
     preview_password_focus: FocusHandle,
+    /// 上一次同步给窗口系统的标题，避免每帧重复设置。
+    window_title: String,
 }
 
 impl LumenApp {
@@ -101,6 +103,7 @@ impl LumenApp {
             open_focus: cx.focus_handle(),
             password_prompt_focus: cx.focus_handle(),
             preview_password_focus: cx.focus_handle(),
+            window_title: "Lumen".to_string(),
         };
         if let Some(path) = initial {
             // 打开也可能很慢（深路径、.tar.xz 物化），一律放后台，窗口先出来（LS-02/LS-03）。
@@ -112,6 +115,7 @@ impl LumenApp {
     /// 在后台线程打开压缩包，避免解析过程冻结界面。
     fn open_path_in_background(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.state.close_sheet();
+        tracing::info!(archive = ?path.file_name(), "开始打开压缩包");
         cx.spawn(async move |this, cx| {
             let for_open = path.clone();
             let task = cx
@@ -119,11 +123,31 @@ impl LumenApp {
                 .spawn(async move { Archive::open(&for_open) });
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.state.apply_open_result(path, result);
+                let opened = this.state.apply_open_result(path.clone(), result);
+                if opened {
+                    tracing::info!(archive = ?path.file_name(), "压缩包已打开");
+                } else {
+                    // 打开失败的原因必须能进日志：无头环境看不到界面文字。
+                    let code = this.state.error.as_ref().map(|panel| panel.code);
+                    tracing::warn!(archive = ?path.file_name(), code = ?code, "打开压缩包失败");
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// 窗口标题：`Lumen` / `Lumen — outer.zip › inner.zip`。
+    fn desired_window_title(&self) -> String {
+        let mut parts = self.state.archive_chain();
+        let dir = self.state.current_dir.clone();
+        if parts.is_empty() {
+            return "Lumen".to_string();
+        }
+        if !dir.is_empty() {
+            parts.push(dir.trim_end_matches('/').to_string());
+        }
+        format!("Lumen — {}", parts.join(" › "))
     }
 
     pub fn state(&self) -> &AppState {
@@ -3317,6 +3341,7 @@ impl LumenApp {
             format!("解压 {name}"),
             format!("到 {target}"),
         );
+        tracing::info!(archive = %name, destination = %target, "开始解压");
 
         let shared_bg = shared.clone();
         let sink = {
@@ -3374,6 +3399,12 @@ impl LumenApp {
             TaskKind::Create,
             format!("创建 {name}"),
             format!("到 {directory}"),
+        );
+        tracing::info!(
+            name = %name,
+            directory = %directory,
+            sources = options.sources.len(),
+            "开始创建压缩包"
         );
 
         let shared_bg = shared.clone();
@@ -3439,6 +3470,32 @@ impl LumenApp {
             let Some(outcome) = outcome else {
                 return;
             };
+
+            // 任务结果进日志：无头 CI 里界面文字不可见，失败原因必须能从日志读到。
+            match &outcome {
+                JobOutcome::Extracted(Ok(done)) => tracing::info!(
+                    written = done.written,
+                    skipped = done.skipped,
+                    failed = done.failed.len(),
+                    destination = %done.destination.display(),
+                    "解压完成"
+                ),
+                JobOutcome::Extracted(Err(error)) => tracing::warn!(
+                    code = error.code().as_str(),
+                    detail = error.detail(),
+                    "解压失败"
+                ),
+                JobOutcome::Created(Ok(done)) => tracing::info!(
+                    entries = done.entries,
+                    path = %done.path.display(),
+                    "创建压缩包完成"
+                ),
+                JobOutcome::Created(Err(error)) => tracing::warn!(
+                    code = error.code().as_str(),
+                    detail = error.detail(),
+                    "创建压缩包失败"
+                ),
+            }
 
             this.update(cx, |this, cx| {
                 // 只有勾选「完成后打开文件夹」才自动打开，避免打断用户。
@@ -4000,6 +4057,13 @@ impl Render for LumenApp {
         let notice = self.state.notice.clone();
 
         let root_focus = self.root_focus.clone();
+        // 窗口标题跟着压缩包层级走：既方便用户在任务栏辨认（尤其是嵌套包），
+        // 也让 E2E 在「界面文字不可见」时仍能判断当前状态。
+        let title = self.desired_window_title();
+        if self.window_title != title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         // 面板关闭后焦点可能还停在已卸载的输入框上，导致全局快捷键全部失效（QA-017）；
         // 只要没有面板，就把焦点收回根视图。
         if self.state.sheet.is_none() && !root_focus.is_focused(window) {
