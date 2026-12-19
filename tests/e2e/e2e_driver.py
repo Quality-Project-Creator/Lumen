@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import platform
 import shutil
@@ -299,6 +300,7 @@ def _find_window_macos() -> Window | None:
 class Input:
     def __init__(self) -> None:
         self.target: Window | None = None
+        self.pid: int | None = None
         if IS_WINDOWS:
             self.user32 = ctypes.windll.user32
             self._extra = (ctypes.c_ulong * 2)()
@@ -439,36 +441,72 @@ class Input:
             time.sleep(0.02)
 
     # -- 键盘 -------------------------------------------------------------
-    def attach(self, window: Window) -> None:
-        """登记被测窗口，Windows 上用它做前台检查。"""
+    def attach(self, window: Window, pid: int | None = None) -> None:
+        """登记被测窗口与进程号（用于跨平台把焦点抢回来）。"""
         self.target = window
+        self.pid = pid
 
     def ensure_foreground(self, context: str = "") -> None:
-        """Windows：确认 Lumen 是前台窗口，否则键盘会打到别的窗口上。"""
-        if not IS_WINDOWS or self.target is None:
+        """把焦点还给 Lumen。
+
+        三平台都要做：E2E 中途会打开系统默认程序（双击打开文件）、弹系统面板，
+        之后键盘事件就打给了别的应用（macOS 上 `exit_to_home` 就是这么失败的）。
+        """
+        if self.target is None:
             return
+        if IS_WINDOWS:
+            self._windows_activate(context)
+        elif IS_MACOS:
+            if not self.pid:
+                return
+            subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    "tell application \"System Events\" to set frontmost of "
+                    f"(first process whose unix id is {self.pid}) to true",
+                ],
+                capture_output=True,
+                timeout=20,
+            )
+        else:
+            xdotool = shutil.which("xdotool")
+            if xdotool and str(self.target.handle).isdigit():
+                subprocess.run(
+                    [xdotool, "windowactivate", "--sync", str(self.target.handle)],
+                    capture_output=True,
+                    timeout=20,
+                )
+
+    def _windows_activate(self, context: str) -> None:
         user32 = self.user32
         hwnd = self.target.handle
-        if user32.GetForegroundWindow() == hwnd:
-            return
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        user32.SetForegroundWindow(hwnd)
-        if user32.GetForegroundWindow() != hwnd:
-            # 自己不在前台时 SetForegroundWindow 会被系统拒绝；
-            # 临时把自己挂到当前前台线程上才抢得过来。
-            foreground = user32.GetForegroundWindow()
-            foreground_thread = user32.GetWindowThreadProcessId(foreground, None)
-            own_thread = ctypes.windll.kernel32.GetCurrentThreadId()
-            user32.AttachThreadInput(own_thread, foreground_thread, True)
+        foreground = user32.GetForegroundWindow()
+        if foreground != hwnd:
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+        # 即使已经是前台窗口，键盘焦点也可能不在它身上（消息只发给线程的焦点窗口），
+        # 所以统一通过 AttachThreadInput + SetFocus 把焦点钉在 Lumen 上。
+        app_thread = user32.GetWindowThreadProcessId(hwnd, None)
+        own_thread = ctypes.windll.kernel32.GetCurrentThreadId()
+        if app_thread and app_thread != own_thread:
+            user32.AttachThreadInput(own_thread, app_thread, True)
             user32.BringWindowToTop(hwnd)
             user32.SetForegroundWindow(hwnd)
-            user32.AttachThreadInput(own_thread, foreground_thread, False)
+            user32.SetFocus(hwnd)
+            user32.AttachThreadInput(own_thread, app_thread, False)
+        else:
+            user32.SetFocus(hwnd)
+        if user32.GetForegroundWindow() != hwnd:
+            log(
+                f"激活失败（{context or '输入前'}）：前台={_window_title(user32.GetForegroundWindow())}"
+            )
+            return
         # 标题栏空白处点一下：确认窗口真的拿到焦点，又不会改变界面状态。
         x, y = self.target.point(self.target.width // 2, 12)
         self._windows_mouse(x, y, 0x0002, 1)
         self._windows_mouse(x, y, 0x0004, 1)
         time.sleep(0.1)
-        log(f"重新激活 Lumen（{context or '输入前'}）：前台={_window_title(user32.GetForegroundWindow())}")
 
     def hotkey(self, spec: str, delay: float = 0.06) -> None:
         """`ctrl+shift+1` / `alt+3` / `ctrl+a` 这样的组合键。"""
@@ -878,6 +916,25 @@ class Screenshot:
                 result = subprocess.run(command, capture_output=True, text=True)
                 if result.returncode == 0 and path.exists() and path.stat().st_size > 0:
                     return path
+    def annotate(self, source: Path, points: list[tuple[int, int, str]], name: str) -> Path | None:
+        """在截图上标出「实际点击的绝对坐标」，用来核对 DPI/阴影偏移。"""
+        try:
+            from PIL import Image, ImageDraw  # type: ignore
+        except Exception:  # noqa: BLE001 - 没装 Pillow 就退回原图
+            target = self.out_dir / f"{name}.png"
+            shutil.copy2(source, target)
+            return target
+        image = Image.open(source).convert("RGB")
+        draw = ImageDraw.Draw(image)
+        for x, y, label in points:
+            draw.line((x - 18, y, x + 18, y), fill=(255, 0, 0), width=3)
+            draw.line((x, y - 18, x, y + 18), fill=(255, 0, 0), width=3)
+            draw.ellipse((x - 8, y - 8, x + 8, y + 8), outline=(255, 0, 0), width=3)
+            draw.text((x + 12, y + 10), label, fill=(255, 0, 0))
+        target = self.out_dir / f"{name}.png"
+        image.save(target)
+        return target
+
         # 兜底：PyAutoGUI（其底层同样是系统截图 API），再退到 Pillow。
         try:
             import pyautogui  # type: ignore
@@ -1263,3 +1320,144 @@ def window_summary(window: Window | None) -> dict:
         "width": window.width,
         "height": window.height,
     }
+
+
+class _GUITHREADINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_ulong),
+        ("flags", ctypes.c_ulong),
+        ("hwndActive", ctypes.c_void_p),
+        ("hwndFocus", ctypes.c_void_p),
+        ("hwndCapture", ctypes.c_void_p),
+        ("hwndMenuOwner", ctypes.c_void_p),
+        ("hwndMoveSize", ctypes.c_void_p),
+        ("hwndCaret", ctypes.c_void_p),
+        ("rcCaret", ctypes.c_long * 4),
+    ]
+
+
+def windows_input_diagnostics(window: Window) -> dict:
+    """一次性收集「输入到底有没有送到应用」的判断依据。
+
+    首轮 Windows 失败时只能看到「什么都没发生」，无法区分是注入失败、
+    前台/焦点不对，还是会话桌面隔离。这里把会话号、输入桌面名、前台与焦点窗口、
+    SendInput 返回值、DPI 与两套窗口矩形全部记进报告。
+    """
+    if not IS_WINDOWS:
+        return {}
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    info: dict = {}
+    session = ctypes.c_ulong()
+    kernel32.ProcessIdToSessionId(kernel32.GetCurrentProcessId(), ctypes.byref(session))
+    info["session_id"] = session.value
+
+    # 当前线程能打开的「输入桌面」名字：Winlogon/Default 等。
+    desktop = user32.OpenInputDesktop(0, False, 0x0001)
+    if desktop:
+        buffer = ctypes.create_unicode_buffer(256)
+        needed = ctypes.c_ulong()
+        user32.GetUserObjectInformationW(
+            desktop, 2, buffer, ctypes.sizeof(buffer), ctypes.byref(needed)
+        )
+        info["input_desktop"] = buffer.value
+        user32.CloseDesktop(desktop)
+    else:
+        info["input_desktop"] = f"<OpenInputDesktop 失败 err={ctypes.get_last_error()}>"
+
+    foreground = user32.GetForegroundWindow()
+    info["foreground"] = {
+        "hwnd": int(foreground or 0),
+        "title": _window_title(foreground),
+        "pid": _window_pid(foreground),
+    }
+    info["target"] = {"hwnd": int(window.handle), "title": window.title}
+    info["foreground_is_target"] = int(foreground or 0) == int(window.handle)
+
+    thread = user32.GetWindowThreadProcessId(ctypes.c_void_p(window.handle), None)
+    gui = _GUITHREADINFO()
+    gui.cbSize = ctypes.sizeof(_GUITHREADINFO)
+    if user32.GetGUIThreadInfo(thread, ctypes.byref(gui)):
+        info["focus"] = {
+            "hwndActive": int(gui.hwndActive or 0),
+            "hwndFocus": int(gui.hwndFocus or 0),
+            "focus_is_target": int(gui.hwndFocus or 0) == int(window.handle),
+        }
+    else:
+        info["focus"] = "<GetGUIThreadInfo 失败>"
+
+    # 两套矩形对照：GetWindowRect 含不可见边框，DWM 扩展边框才是肉眼看到的窗口。
+    rect = _RECT()
+    user32.GetWindowRect(ctypes.c_void_p(window.handle), ctypes.byref(rect))
+    info["window_rect"] = [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top]
+    dwm = _RECT()
+    try:
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            ctypes.c_void_p(window.handle), 9, ctypes.byref(dwm), ctypes.sizeof(dwm)
+        )
+        info["dwm_rect"] = [dwm.left, dwm.top, dwm.right - dwm.left, dwm.bottom - dwm.top]
+    except Exception as error:  # noqa: BLE001
+        info["dwm_rect"] = f"<{error}>"
+    try:
+        info["dpi"] = user32.GetDpiForWindow(ctypes.c_void_p(window.handle))
+    except Exception:  # noqa: BLE001
+        info["dpi"] = None
+
+    # SendInput 的诊断探针：相对移动 1 像素（无副作用），看返回值与错误码。
+    # 返回 0 基本就说明当前会话/完整性级别不允许注入输入。
+    ctypes.set_last_error(0)
+    probe = _mouse_input(1, 0, 0x0001)  # MOUSEEVENTF_MOVE（相对）
+    sent = user32.SendInput(1, ctypes.byref(probe), ctypes.sizeof(probe))
+    info["send_input_probe"] = {"sent": sent, "last_error": ctypes.get_last_error()}
+    log(f"输入诊断：{json.dumps(info, ensure_ascii=False)}")
+    return info
+
+
+def _window_pid(hwnd) -> int | None:
+    if not hwnd:
+        return None
+    pid = ctypes.c_ulong()
+    ctypes.windll.user32.GetWindowThreadProcessId(ctypes.c_void_p(int(hwnd)), ctypes.byref(pid))
+    return pid.value
+
+
+def send_windows_click(x: int, y: int) -> dict:
+    """点击并返回 SendInput 的返回值（0 表示注入被系统拒绝）。"""
+    user32 = ctypes.windll.user32
+    width = user32.GetSystemMetrics(78) or 1920
+    height = user32.GetSystemMetrics(79) or 1080
+    nx = int(x * 65535 / max(width - 1, 1))
+    ny = int(y * 65535 / max(height - 1, 1))
+    results = []
+    for flags in (0x8003, 0x8001, 0x8005):  # move+down, up, move
+        event = _mouse_input(nx, ny, flags)
+        results.append(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)))
+    return {"results": results, "last_error": ctypes.get_last_error()}
+
+
+def _mouse_input(nx: int, ny: int, flags: int):
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", ctypes.c_long),
+            ("dy", ctypes.c_long),
+            ("mouseData", ctypes.c_ulong),
+            ("dwFlags", ctypes.c_ulong),
+            ("time", ctypes.c_ulong),
+            ("dwExtraInfo", ctypes.c_void_p),
+        ]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_ulong), ("mi", MOUSEINPUT)]
+
+    event = INPUT()
+    event.type = 0
+    event.mi.dx = nx
+    event.mi.dy = ny
+    event.mi.dwFlags = flags
+    return event
+
+
+def post_windows_key(hwnd: int, vk: int) -> bool:
+    """诊断用：直接 PostMessage 一条 WM_KEYDOWN（不进入正式方案）。"""
+    user32 = ctypes.windll.user32
+    return bool(user32.PostMessageW(ctypes.c_void_p(hwnd), 0x0100, vk, 1))  # WM_KEYDOWN

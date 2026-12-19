@@ -293,7 +293,11 @@ impl LumenApp {
             .size_full()
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|_, _, window, _| {
+                cx.listener(|_, _, window, cx| {
+                    tracing::debug!("标题栏按下（拖动命中区）");
+                    // 点标题栏不该把键盘焦点从根视图上带走：否则拖完窗口后
+                    // 普通字符键就没有接收者了（全局快捷键仍能工作，容易误判）。
+                    cx.focus_self(window);
                     // Windows 的窗口后端没有实现 start_window_move，交给平台层
                     // 用 WM_NCLBUTTONDOWN 把移动交回系统；其余平台仍走 GPUI。
                     if !platform_window::begin_drag() {
@@ -1464,6 +1468,7 @@ impl LumenApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        tracing::debug!(?field, key = %event.keystroke.key, "按键（输入框）");
         let modifiers = event.keystroke.modifiers;
         if event.keystroke.key.as_str() == "tab" {
             // Tab / Shift+Tab 在面板字段间移动焦点，键盘可以完整走完流程。
@@ -3695,6 +3700,8 @@ impl LumenApp {
     ///
     /// 不走 `KeyBinding`，否则会抢在输入框的 `on_key_down` 之前把 Enter/空格吞掉（QA-016）。
     fn on_root_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // debug 级别记录按键：无头 E2E 里用来判断「输入到底有没有送达应用」。
+        tracing::debug!(key = %event.keystroke.key, "按键（根视图）");
         let modifiers = event.keystroke.modifiers;
         let command = modifiers.control || modifiers.platform;
         if command {

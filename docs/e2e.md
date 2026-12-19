@@ -200,7 +200,20 @@ runner 的实际分辨率/权限调整环境变量（见「已知限制」），
 Windows 的窗口拖拽/缩放属于**应用缺陷**（真实用户也拖不动），修复写在平台层；
 E2E 只是把它暴露出来。
 
-## 10. 已知限制
+## 10. 第三轮（run 50519017586）的结论与修复
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| macOS 只剩 `exit_to_home`：Esc/⌘W 后仍停在 `Lumen — basic.zip` | 上一个用例双击打开了外部程序（rdedit/预览），macOS 把前台交给了它，之后的按键全打在别的应用上 | 驱动新增跨平台 `ensure_foreground()`：macOS 用 `osascript` 把 Lumen 的进程设回 frontmost，Linux 用 `xdotool windowactivate`，Windows 用 `SetForegroundWindow`+`AttachThreadInput`+`SetFocus`；在每个用例开始、回首页、打开/解压前调用，`home()` 重试时再抢一次 |
+| Windows 全部用例「输入完全没到应用」 | 需先区分「注入没发生」「前台/焦点不对」「会话隔离」 | 新增启动时的**输入探针** `probe_input()`：记录会话号、输入桌面名、前台/焦点窗口、`SendInput` 返回值与错误码、DPI、`GetWindowRect` vs DWM 矩形、点击坐标标注截图，并发送一次真实按键看应用 debug 日志有没有收到；收不到时再用 `PostMessage` 做对照（仅诊断） |
+| Windows 按键日志读不到（诊断本身失效） | `read_log_tail` 用文本模式 `seek(字节偏移)`，日志含中文时是未定义行为，静默读不到内容 | 改为二进制模式读取再 `decode("utf-8", "replace")` |
+| 点标题栏后普通字符键没有接收者 | 拖动命中区拿走了焦点，全局快捷键还能用，容易误判成「输入到达」 | 标题栏 `on_mouse_down` 里先 `cx.focus_self(window)` 再开始拖动 |
+
+输入探针结果写入 `report/e2e-report.json` 的 `input_probe`；
+Windows 上若探针判定按键未送达，整轮标记 RESTRICTED 并输出
+`report/INPUT-BLOCKED.md`（含会话/桌面/焦点/注入返回值），同时保持 CI 红色。
+
+## 11. 已知限制
 
 - Windows 的 `SendInput` 受 UIPI 影响：若 runner 以更高完整性级别运行其他窗口，
   输入可能被丢弃；CI 的普通用户会话不受影响。

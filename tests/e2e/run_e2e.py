@@ -112,6 +112,8 @@ class Harness:
     def launch(self) -> None:
         env = os.environ.copy()
         env.setdefault("RUST_BACKTRACE", "1")
+        # debug 级别会记录每一次按键：用来判断「输入到底有没有送达应用」。
+        env.setdefault("RUST_LOG", "lumen_ui=debug,lumen=debug")
         self.log_offset = self._log_size()
         self.process = subprocess.Popen(
             [str(self.exe)],
@@ -121,7 +123,7 @@ class Harness:
         )
         self.window = drv.wait_until(drv.find_window, 40, 0.4, "等待 Lumen 窗口")
         self.startup_rect = self.window
-        self.input.attach(self.window)
+        self.input.attach(self.window, self.process.pid)
         if drv.IS_WINDOWS:
             drv.log(f"前台窗口：{drv.foreground_title() or '未知'}")
         self.sleep(1.2)
@@ -142,9 +144,11 @@ class Harness:
         if size <= self.log_offset:
             return ""
         try:
-            with self.log_path.open("r", encoding="utf-8", errors="replace") as handle:
+            # 必须用二进制模式按字节偏移读取：日志里有中文，文本模式 seek 到
+            # 任意字节偏移是未定义行为（会静默读不到内容）。
+            with self.log_path.open("rb") as handle:
                 handle.seek(self.log_offset)
-                return handle.read()
+                return handle.read().decode("utf-8", errors="replace")
         except OSError:
             return ""
 
@@ -185,6 +189,52 @@ class Harness:
             0.25,
             "等待回到首页（窗口标题恢复为 Lumen）",
         )
+
+    def ensure_focus(self, context: str) -> None:
+        """把焦点还给 Lumen（打开系统默认程序、系统面板之后必须做）。"""
+        self.input.ensure_foreground(context)
+
+    def probe_input(self) -> dict:
+        """最小诊断实验：点标题栏 + 按 Space，看应用日志有没有收到按键。
+
+        结果写进报告；Windows 上如果连按键都收不到，说明是注入/会话层面的问题，
+        而不是某个用例本身。
+        """
+        result: dict = {"platform": sys.platform}
+        if drv.IS_WINDOWS:
+            result["diagnostics"] = drv.windows_input_diagnostics(self.rect())
+        self.ensure_focus("输入探针")
+        rect = self.rect()
+        # 点右下角的内容留白：能验证鼠标链路，又不会碰到拖放区/列表行。
+        point = rect.point(rect.width - 24, rect.height - 24)
+        self.reset_log_cursor()
+        if drv.IS_WINDOWS:
+            result["click"] = drv.send_windows_click(*point)
+        else:
+            self.input.click(*point)
+        self.sleep(0.2)
+        # 用 `a` 而不是 Space：Space 绑定了「预览」动作，会被 KeyBinding 先吃掉，
+        # 走不到 on_root_key，也就看不到日志。
+        self.input.hotkey("a")
+        self.sleep(1.2)
+        keys = [line for line in self.read_log_tail().splitlines() if "按键" in line]
+        result["key_logged"] = bool(keys)
+        result["key_samples"] = keys[-2:]
+        if drv.IS_WINDOWS and not result["key_logged"]:
+            # 诊断对照（不进入正式方案）：直接投递 WM_KEYDOWN。
+            # 能收到说明消息循环正常、只是注入被拦；收不到说明窗口/进程状态本身有问题。
+            self.reset_log_cursor()
+            result["post_message"] = drv.post_windows_key(rect.handle, 0x41)  # VK_A
+            self.sleep(0.8)
+            posted = [line for line in self.read_log_tail().splitlines() if "按键" in line]
+            result["post_message_key_logged"] = bool(posted)
+        shot = self.shot.capture("input-probe")
+        if shot:
+            result["screenshot"] = str(
+                self.shot.annotate(shot, [(point[0], point[1], "probe click")], "input-probe-annotated")
+            )
+        drv.log(f"输入探针：{json.dumps(result, ensure_ascii=False)}")
+        return result
 
     # -- 输入自检 ---------------------------------------------------------
     def clipboard_text(self) -> str | None:
@@ -375,13 +425,16 @@ class Harness:
 
         用窗口标题当判据（标题里有压缩包名），比自己数按键更可靠。
         """
+        self.ensure_focus("回首页")
         self.key("escape")
         self.key("escape")
         self.key("ctrl+w")
         try:
             self.wait_title_home()
         except TimeoutError:
-            # 后台任务收尾时可能又弹面板；再清一轮，仍不行就让后续步骤自然失败。
+            # 可能是焦点被外部程序（双击打开文件后的预览/编辑器）抢走了：
+            # 先把焦点抢回来，再清一轮；仍不行就让后续步骤自然失败。
+            self.ensure_focus("回首页（重试）")
             self.key("escape")
             self.key("ctrl+w")
             self.wait_title_home()
@@ -394,6 +447,7 @@ class Harness:
         settle: float = 0.0,
         expect_failure: bool = False,
     ) -> None:
+        self.ensure_focus("打开压缩包")
         self.key("ctrl+o")
         self.sleep(0.4)
         self.key("ctrl+a")
@@ -421,6 +475,7 @@ class Harness:
         self.log(f"打开：{path.name}")
 
     def enter_extract(self, destination: Path, password: str | None = None) -> None:
+        self.ensure_focus("解压")
         self.key("enter")
         self.sleep(0.5)
         self.key("ctrl+a")
@@ -1073,6 +1128,7 @@ def run_case(harness: Harness, item: Case) -> dict:
     try:
         harness.reset_log_cursor()
         harness.home()
+        harness.ensure_focus(item.name)
         detail = item.func(harness)
         if isinstance(detail, str) and detail.startswith("SKIP"):
             result["status"] = "SKIP"
@@ -1193,13 +1249,36 @@ def main() -> int:
     video_error = None
     if not args.no_video and not restricted_reason:
         harness.recorder.start()
+    probe: dict = {}
+    blocked_reason = None
     try:
         harness.launch()
+        probe = harness.probe_input()
+        if drv.IS_WINDOWS and not probe.get("key_logged"):
+            blocked_reason = (
+                "Windows runner 收不到真实键鼠输入（输入探针未在应用日志里看到按键），"
+                "详见 report 的 input_probe / input_diagnostics"
+            )
+            drv.log(f"BLOCKED：{blocked_reason}")
         selected = CASES
         if args.only:
             wanted = {name.strip() for name in args.only.split(",")}
             selected = [item for item in CASES if item.name in wanted]
         for item in selected:
+            if blocked_reason:
+                cases.append(
+                    {
+                        "name": item.name,
+                        "description": item.description,
+                        "status": "RESTRICTED",
+                        "duration": 0,
+                        "checks": 0,
+                        "steps": [],
+                        "error": blocked_reason,
+                        "screenshots": [],
+                    }
+                )
+                continue
             if restricted_reason:
                 cases.append(
                     {
@@ -1237,6 +1316,7 @@ def main() -> int:
         "video": str(harness.recorder.path.relative_to(artifacts))
         if harness.recorder.path.exists()
         else None,
+        "input_probe": probe,
         "video_error": video_error,
         "video_notes": harness.recorder.notes,
         "cases": cases,
@@ -1245,6 +1325,21 @@ def main() -> int:
     write_reports(artifacts, payload)
     print(f"\n汇总：{summary}", flush=True)
 
+    if blocked_reason:
+        (artifacts / "report" / "INPUT-BLOCKED.md").write_text(
+            "# Windows 输入无法送达\n\n"
+            f"原因：{blocked_reason}\n\n"
+            "输入探针结果（`report/e2e-report.json` 的 `input_probe`）：\n\n"
+            f"```json\n{json.dumps(probe, ensure_ascii=False, indent=2)}\n```\n\n"
+            "继续排查的顺序：\n"
+            "1. `input_diagnostics.session_id` / `input_desktop`：会话 0 或 Winlogon 桌面时无法注入；\n"
+            "2. `send_input_probe.sent == 0`：当前完整性级别被 UIPI 拒绝；\n"
+            "3. `foreground_is_target` / `focus.focus_is_target`：前台或焦点不在 Lumen；\n"
+            "4. 若 `post_message` 探针能让应用记录按键、而 SendInput 不行，说明消息循环正常但注入被拦。\n",
+            encoding="utf-8",
+        )
+        # 输入送不进去时用例结果没有意义，保持 CI 红色并指向证据。
+        return 1
     if restricted_reason:
         (artifacts / "report" / "RESTRICTED.md").write_text(
             "# macOS 权限受限\n\n"
