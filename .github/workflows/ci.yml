@@ -246,7 +246,8 @@ jobs:
         uses: ./.github/actions/linux-gui-deps
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-llvm-cov@0.6.16
+          # 0.9+ 适配 Cargo 1.100 的构建目录布局，能正确找到带覆盖率的 object 文件。
+          tool: cargo-llvm-cov@0.9.4
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-coverage
