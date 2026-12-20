@@ -60,6 +60,40 @@ pub fn default_extract_dir(archive_path: &Path) -> PathBuf {
         .unwrap_or_else(downloads_dir)
 }
 
+/// 配置目录（v0.2.0）：
+///
+/// - Windows：`%APPDATA%\Lumen`
+/// - macOS：`~/Library/Application Support/Lumen`
+/// - Linux：`$XDG_CONFIG_HOME/lumen`（未设置时 `~/.config/lumen`）
+///
+/// `dirs::config_dir()` 已经覆盖前两者的平台惯例，这里只在缺失时回退到 `$HOME`。
+pub fn config_dir() -> PathBuf {
+    // 测试/便携场景可显式指定配置目录（E2E 用它隔离每次运行，不影响日志位置）。
+    if let Some(custom) = std::env::var_os("LUMEN_CONFIG_DIR") {
+        let custom = PathBuf::from(custom);
+        if custom.is_absolute() {
+            return custom;
+        }
+    }
+    let base = dirs::config_dir().unwrap_or_else(|| {
+        if cfg!(target_os = "windows") {
+            home_dir().join("AppData").join("Roaming")
+        } else {
+            home_dir().join(".config")
+        }
+    });
+    if cfg!(target_os = "linux") {
+        base.join("lumen")
+    } else {
+        base.join("Lumen")
+    }
+}
+
+/// 设置文件路径（`<配置目录>/settings.json`）。
+pub fn settings_path() -> PathBuf {
+    config_dir().join("settings.json")
+}
+
 /// 「打开 / 保存到」面板里的快捷位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickLocation {
@@ -184,6 +218,41 @@ mod tests {
         let unique: std::collections::BTreeSet<_> =
             locations.iter().map(|location| &location.path).collect();
         assert_eq!(unique.len(), locations.len());
+    }
+
+    /// 环境变量是进程级的：两个读 `LUMEN_CONFIG_DIR` 的用例必须串行。
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn config_dir_can_be_overridden_for_tests() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        // E2E 用 `LUMEN_CONFIG_DIR` 隔离设置；只接受绝对路径，避免相对路径跟着 cwd 漂。
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::env::set_var("LUMEN_CONFIG_DIR", temp.path());
+        assert_eq!(config_dir(), temp.path());
+        assert_eq!(settings_path(), temp.path().join("settings.json"));
+        std::env::set_var("LUMEN_CONFIG_DIR", "relative/dir");
+        assert!(config_dir().is_absolute(), "相对路径必须被忽略");
+        std::env::remove_var("LUMEN_CONFIG_DIR");
+    }
+
+    #[test]
+    fn config_dir_follows_platform_convention() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let dir = config_dir();
+        let name = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if cfg!(target_os = "linux") {
+            assert_eq!(name, "lumen");
+        } else {
+            assert_eq!(name, "Lumen");
+        }
+        // 配置目录必须在同一个家目录体系内，不能是相对路径。
+        assert!(dir.is_absolute(), "{dir:?} 应为绝对路径");
+        assert_eq!(settings_path().file_name().unwrap(), "settings.json");
+        assert_eq!(settings_path().parent(), Some(dir.as_path()));
     }
 
     #[test]

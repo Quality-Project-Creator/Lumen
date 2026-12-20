@@ -46,6 +46,15 @@ pub enum ErrorCode {
     CreateInvalidName,
     CreateTargetExists,
     CreateNotEnoughSpace,
+    /// 加密参数无效（空密码、确认不一致、长度不足、格式不支持该加密），见 v0.2.0 范围 3.7。
+    CreateInvalidPassword,
+    /// 创建后自检失败：临时文件未通过校验，不产生成品。
+    CreateVerifyFailed,
+    /// 待压缩内容过于复杂（条目数/层级超上限）。
+    CreateTooComplex,
+    // 校验
+    /// 校验发现损坏条目。
+    VerifyCorrupted,
     // 任务 / 应用
     TaskCancelled,
     AppInternal,
@@ -72,6 +81,10 @@ impl ErrorCode {
             Self::CreateInvalidName => "CP-01",
             Self::CreateTargetExists => "CP-02",
             Self::CreateNotEnoughSpace => "CP-03",
+            Self::CreateInvalidPassword => "CP-04",
+            Self::CreateVerifyFailed => "CP-05",
+            Self::CreateTooComplex => "CP-06",
+            Self::VerifyCorrupted => "VF-01",
             Self::TaskCancelled => "TASK-01",
             Self::AppInternal => "APP-01",
         }
@@ -97,6 +110,10 @@ impl ErrorCode {
             Self::CreateInvalidName => "名称包含不允许的字符",
             Self::CreateTargetExists => "已存在同名压缩包",
             Self::CreateNotEnoughSpace => "磁盘空间不足",
+            Self::CreateInvalidPassword => "密码不符合要求",
+            Self::CreateVerifyFailed => "压缩包未通过自检",
+            Self::CreateTooComplex => "待压缩内容过于复杂",
+            Self::VerifyCorrupted => "压缩包有损坏内容",
             Self::TaskCancelled => "已取消",
             Self::AppInternal => "出了点问题",
         }
@@ -122,6 +139,10 @@ impl ErrorCode {
             Self::CreateInvalidName => "修改名称后重新创建。",
             Self::CreateTargetExists => "选择替换或保留两者。",
             Self::CreateNotEnoughSpace => "换一个位置，或释放磁盘空间。",
+            Self::CreateInvalidPassword => "修改密码，或改用支持该加密方式的格式。",
+            Self::CreateVerifyFailed => "重试；若仍然失败，换一种格式或复制诊断信息反馈。",
+            Self::CreateTooComplex => "分批压缩，或减少目录层级后重试。",
+            Self::VerifyCorrupted => "重新获取压缩包，或只解压未损坏的部分。",
             Self::TaskCancelled => "需要时重新开始任务。",
             Self::AppInternal => "重试；若仍然失败，请复制诊断信息反馈。",
         }
@@ -147,6 +168,8 @@ impl ErrorCode {
                 | Self::ExtractDiskFull
                 | Self::ExtractEntryCorrupted
                 | Self::ExtractSourceMissing
+                | Self::CreateVerifyFailed
+                | Self::VerifyCorrupted
                 | Self::AppInternal
         )
     }
@@ -368,5 +391,38 @@ mod tests {
         assert_eq!(ErrorCode::ExtractSizeLimit.as_str(), "EX-08");
         assert_eq!(ErrorCode::OpenTooComplex.severity(), Severity::Warning);
         assert_eq!(ErrorCode::ExtractSizeLimit.severity(), Severity::Error);
+    }
+
+    #[test]
+    fn creation_and_verify_codes_are_stable() {
+        // v0.2.0（可信创建）：CP-04/05/06 与 VF-01 是契约，改名/改语义必须走 ADR。
+        assert_eq!(ErrorCode::CreateInvalidPassword.as_str(), "CP-04");
+        assert_eq!(ErrorCode::CreateVerifyFailed.as_str(), "CP-05");
+        assert_eq!(ErrorCode::CreateTooComplex.as_str(), "CP-06");
+        assert_eq!(ErrorCode::VerifyCorrupted.as_str(), "VF-01");
+    }
+
+    #[test]
+    fn creation_and_verify_codes_have_copy_and_severity() {
+        for code in [
+            ErrorCode::CreateInvalidPassword,
+            ErrorCode::CreateVerifyFailed,
+            ErrorCode::CreateTooComplex,
+            ErrorCode::VerifyCorrupted,
+        ] {
+            assert!(!code.title().is_empty(), "{:?} 缺标题", code);
+            assert!(!code.recovery_zh().is_empty(), "{:?} 缺恢复动作", code);
+            assert_eq!(code.severity(), Severity::Error, "{:?} 级别", code);
+        }
+    }
+
+    #[test]
+    fn invalid_password_is_not_retryable_but_verify_failure_is() {
+        assert!(!ErrorCode::CreateInvalidPassword.is_retryable());
+        assert!(ErrorCode::CreateVerifyFailed.is_retryable());
+        assert!(ErrorCode::VerifyCorrupted.is_retryable());
+        // 密码错误仍是 OPEN-04，取消仍是 TASK-01（v0.2.0 范围 3.7）。
+        assert_eq!(ErrorCode::OpenPasswordRequired.as_str(), "OPEN-04");
+        assert_eq!(ErrorCode::TaskCancelled.as_str(), "TASK-01");
     }
 }

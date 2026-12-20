@@ -49,12 +49,26 @@ pub fn sanitize_archive_name(input: &str) -> NameFix {
 
 /// 确保名称带 `.zip` 扩展名（大小写不敏感）。
 pub fn ensure_zip_extension(name: &str) -> String {
+    ensure_extension(name, "zip")
+}
+
+/// 确保名称带指定扩展名（`ext` 不带点，例如 `zip` / `7z`）。
+///
+/// 若名称已带另一种归档扩展名（`.zip` / `.7z`），替换掉旧后缀而不是叠加，
+/// 避免用户把格式从 ZIP 切成 7Z 后得到 `照片.zip.7z`。
+pub fn ensure_extension(name: &str, ext: &str) -> String {
     let trimmed = name.trim();
-    if trimmed.to_lowercase().ends_with(".zip") {
-        trimmed.to_string()
-    } else {
-        format!("{trimmed}.zip")
+    let lower = trimmed.to_ascii_lowercase();
+    let suffix = format!(".{ext}");
+    if lower.ends_with(&suffix) {
+        return trimmed.to_string();
     }
+    for old in [".zip", ".7z"] {
+        if lower.ends_with(old) && trimmed.len() > old.len() {
+            return format!("{}{suffix}", &trimmed[..trimmed.len() - old.len()]);
+        }
+    }
+    format!("{trimmed}{suffix}")
 }
 
 /// 去掉 `.zip` 扩展名，用于输入框只编辑主名。
@@ -197,6 +211,16 @@ mod tests {
         assert_eq!(archive_stem("照片.zip"), "照片");
         assert_eq!(archive_stem("照片"), "照片");
         assert_eq!(archive_stem(".zip"), ".zip");
+    }
+
+    #[test]
+    fn extension_follows_chosen_format() {
+        assert_eq!(ensure_extension("照片", "7z"), "照片.7z");
+        assert_eq!(ensure_extension("照片.7z", "7z"), "照片.7z");
+        // 切换格式时替换旧后缀，不叠加（AC-01：扩展名与真实格式一致）。
+        assert_eq!(ensure_extension("照片.zip", "7z"), "照片.7z");
+        assert_eq!(ensure_extension("照片.7z", "zip"), "照片.zip");
+        assert_eq!(ensure_extension("备份 2026", "zip"), "备份 2026.zip");
     }
 
     #[test]

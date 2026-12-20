@@ -28,12 +28,14 @@ pub use item::{
     preview_kind, type_label, ArchiveSummary, EntryKind, EntryMeta, FolderStats, PreviewKind,
 };
 pub use naming::{
-    archive_stem, ensure_zip_extension, sanitize_archive_name, suggest_archive_name,
-    validate_archive_name, NameFix,
+    archive_stem, ensure_extension, ensure_zip_extension, sanitize_archive_name,
+    suggest_archive_name, validate_archive_name, NameFix,
 };
 pub use preset::{CompressionLevel, OverwritePolicy, PurposePreset};
-pub use safety::{sanitize_entry_path, PathRejection};
+pub use safety::{
+    check_create_limits, sanitize_entry_path, PathRejection, MAX_CREATE_DEPTH, MAX_CREATE_ENTRIES,
+};
 pub use secret::wipe_secret;
-pub use settings::{Settings, SortKey, ViewMode};
+pub use settings::{Settings, SortKey, ViewMode, CURRENT_SCHEMA_VERSION};
 pub use sort::SortOrder;
 pub use task::{TaskId, TaskKind, TaskProgress, TaskQueue, TaskState};

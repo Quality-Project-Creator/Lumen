@@ -77,9 +77,33 @@ impl ArchiveFormat {
         }
     }
 
-    /// 能否创建（v0.1 只有 ZIP）。
+    /// 能否创建（v0.2.0：ZIP 与 7Z）。
     pub const fn can_create(self) -> bool {
-        matches!(self, Self::Zip)
+        matches!(self, Self::Zip | Self::SevenZ)
+    }
+
+    /// 创建面板可选的格式（顺序即展示顺序）。
+    ///
+    /// UI 只遍历这个列表，不再硬编码「ZIP / 7Z 后续版本支持」这类假选项（AC-01）。
+    pub const fn creatable() -> &'static [ArchiveFormat] {
+        &[Self::Zip, Self::SevenZ]
+    }
+
+    /// 该格式支持的加密方式文案；不支持加密的格式返回 `None`。
+    pub const fn encryption_label(self) -> Option<&'static str> {
+        match self {
+            Self::Zip | Self::SevenZ => Some("AES-256"),
+            _ => None,
+        }
+    }
+
+    /// 创建时默认使用的压缩方法文案（检查器/面板展示用）。
+    pub const fn create_method_label(self) -> &'static str {
+        match self {
+            Self::Zip => "Deflate",
+            Self::SevenZ => "LZMA2",
+            _ => "—",
+        }
     }
 
     /// 能否写入/编辑（v0.1 全部只读）。
@@ -301,5 +325,40 @@ mod tests {
             format.stream_member_name(Path::new("/tmp/report.csv.gz")),
             "report.csv"
         );
+    }
+
+    #[test]
+    fn zip_and_sevenz_are_creatable_others_are_not() {
+        assert!(ArchiveFormat::Zip.can_create());
+        assert!(ArchiveFormat::SevenZ.can_create());
+        for format in [
+            ArchiveFormat::Tar,
+            ArchiveFormat::TarGz,
+            ArchiveFormat::Rar,
+            ArchiveFormat::Iso,
+            ArchiveFormat::Unknown,
+        ] {
+            assert!(!format.can_create(), "{format:?} 不应可创建");
+        }
+        assert_eq!(
+            ArchiveFormat::creatable(),
+            &[ArchiveFormat::Zip, ArchiveFormat::SevenZ]
+        );
+    }
+
+    #[test]
+    fn created_archive_extensions_follow_format() {
+        assert_eq!(ArchiveFormat::Zip.extension(), "zip");
+        assert_eq!(ArchiveFormat::SevenZ.extension(), "7z");
+        assert_eq!(ArchiveFormat::Zip.create_method_label(), "Deflate");
+        assert_eq!(ArchiveFormat::SevenZ.create_method_label(), "LZMA2");
+    }
+
+    #[test]
+    fn only_zip_and_sevenz_offer_encryption() {
+        assert_eq!(ArchiveFormat::Zip.encryption_label(), Some("AES-256"));
+        assert_eq!(ArchiveFormat::SevenZ.encryption_label(), Some("AES-256"));
+        assert_eq!(ArchiveFormat::Tar.encryption_label(), None);
+        assert_eq!(ArchiveFormat::Xz.encryption_label(), None);
     }
 }
