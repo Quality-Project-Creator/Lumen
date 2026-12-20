@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen 品牌资产 · v1</title>
+<style>
+  :root{
+    --accent:#6E56CF; --accent-hover:#7E68DC; --accent-pressed:#5A45B8;
+    --accent-soft:#EFEAFC; --accent-border:#DCD2F7;
+    --bg:#FFFFFF; --chrome:#FBFAFD; --inspector:#F7F4FC;
+    --ink:#1B1A20; --ink-2:#6A6875; --ink-3:#9C9AA6;
+    --line:#ECEAF1; --line-strong:#DFDCE8;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:48px 32px 80px;
+    font:15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC",
+         "PingFang SC", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+    color:var(--ink); background:var(--chrome);
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1040px;margin:0 auto}
+  h1{font-size:15px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;
+     color:var(--ink-3);margin:0 0 28px}
+  h2{font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
+     color:var(--ink-3);margin:56px 0 18px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+  p{margin:0 0 14px;color:var(--ink-2)}
+  code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+       background:var(--inspector);border:1px solid var(--line);border-radius:5px;padding:2px 6px;color:var(--ink)}
+  .hero{background:var(--bg);border:1px solid var(--line);border-radius:16px;
+        padding:44px 40px;display:flex;align-items:center;justify-content:space-between;gap:40px;flex-wrap:wrap}
+  .hero img{display:block;height:76px;width:auto}
+  .hero .meta{color:var(--ink-3);font-size:12.5px;line-height:1.9;text-align:right}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:16px}
+  .card{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:22px;
+        display:flex;flex-direction:column;gap:14px;min-height:150px}
+  .card .body{flex:1;display:flex;align-items:center;justify-content:center;padding:6px 0}
+  .card .name{font-size:12.5px;color:var(--ink-2);font-family:ui-monospace,Menlo,Consolas,monospace}
+  .card .note{font-size:11.5px;color:var(--ink-3);line-height:1.6}
+  .sizes{display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap;background:var(--bg);
+         border:1px solid var(--line);border-radius:14px;padding:30px 28px 24px}
+  .sizes figure{margin:0;text-align:center}
+  .sizes figcaption{margin-top:10px;font-size:11px;color:var(--ink-3);font-family:ui-monospace,Menlo,monospace}
+  .sizes img{display:block;image-rendering:auto}
+  .dark{background:var(--ink);border-radius:14px;padding:34px 30px;display:flex;
+        align-items:center;gap:40px;flex-wrap:wrap}
+  .dark img.lock{height:58px;display:block}
+  .dark .sizes{background:transparent;border:0;padding:0;gap:18px}
+  .dark figcaption{color:#8B8794}
+  .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+  .sw{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
+  .sw .chip{height:64px}
+  .sw .txt{padding:10px 12px;font-size:11.5px;color:var(--ink-2);line-height:1.6}
+  .sw .txt b{display:block;color:var(--ink);font-size:12px;font-family:ui-monospace,Menlo,monospace;font-weight:600}
+  table{border-collapse:collapse;width:100%;font-size:13px;background:var(--bg);
+        border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);color:var(--ink-2)}
+  th{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);font-weight:600}
+  tr:last-child td{border-bottom:0}
+  td b{color:var(--ink);font-family:ui-monospace,Menlo,monospace;font-weight:600}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .panel{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:22px 24px}
+  .panel h3{margin:0 0 12px;font-size:13.5px}
+  .panel ul{margin:0;padding-left:18px;color:var(--ink-2);font-size:13px;line-height:1.85}
+  .panel.no h3{color:#D64545}
+  .panel.yes h3{color:#2F9E63}
+  footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);
+         font-size:12px;color:var(--ink-3);line-height:1.9}
+  @media (max-width:720px){ .cols{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Lumen 品牌资产 · v1 · 2026-12-20</h1>
+
+  <div class="hero">
+    <img src="svg/lumen-lockup-horizontal.svg" alt="Lumen">
+    <div class="meta">
+      折光 / Folded Beam<br>
+      颜色取自 theme.rs LIGHT 令牌<br>
+      主标 100 网格 · 图标 1024 · 圆角 22.53%
+    </div>
+  </div>
+
+  <h2>应用图标：尺寸阶梯</h2>
+  <div class="sizes">
+    <figure><img src="svg/lumen-app-icon.svg" width="256" height="256" alt="256"><figcaption>256</figcaption></figure>
+    <figure><img src="svg/lumen-app-icon.svg" width="128" height="128" alt="128"><figcaption>128</figcaption></figure>
+    <figure><img src="svg/lumen-app-icon.svg" width="64" height="64" alt="64"><figcaption>64</figcaption></figure>
+    <figure><img src="svg/lumen-app-icon.svg" width="48" height="48" alt="48"><figcaption>48</figcaption></figure>
+    <figure><img src="svg/lumen-app-icon.svg" width="32" height="32" alt="32"><figcaption>32</figcaption></figure>
+    <figure><img src="svg/lumen-app-icon.svg" width="16" height="16" alt="16"><figcaption>16</figcaption></figure>
+  </div>
+  <p style="margin-top:12px">16px 是下限：折角仍然成立，笔画约 2.1px。</p>
+
+  <h2>深色底</h2>
+  <div class="dark">
+    <img class="lock" src="svg/lumen-lockup-horizontal-dark.svg" alt="lockup dark">
+    <div class="sizes">
+      <figure><img src="svg/lumen-app-icon.svg" width="64" height="64" alt="64"><figcaption>64</figcaption></figure>
+      <figure><img src="svg/lumen-app-icon.svg" width="32" height="32" alt="32"><figcaption>32</figcaption></figure>
+      <figure><img src="svg/lumen-mark-on-dark.svg" width="96" height="96" alt="mark on dark"><figcaption>mark</figcaption></figure>
+    </div>
+  </div>
+
+  <h2>全部 SVG 变体</h2>
+  <div class="cards">
+    <div class="card">
+      <div class="body"><img src="svg/lumen-app-icon.svg" width="112" height="112" alt="icon"></div>
+      <div class="name">svg/lumen-app-icon.svg</div>
+      <div class="note">应用图标，圆角方形底</div>
+    </div>
+    <div class="card" style="background:var(--chrome)">
+      <div class="body"><img src="svg/lumen-mark.svg" width="132" alt="mark"></div>
+      <div class="name">svg/lumen-mark.svg</div>
+      <div class="note">主标，浅色背景</div>
+    </div>
+    <div class="card" style="background:var(--ink);border-color:var(--ink)">
+      <div class="body"><img src="svg/lumen-mark-on-dark.svg" width="132" alt="mark dark"></div>
+      <div class="name" style="color:#9C9AA6">svg/lumen-mark-on-dark.svg</div>
+      <div class="note" style="color:#8B8794">主标，深色背景</div>
+    </div>
+    <div class="card">
+      <div class="body"><img src="svg/lumen-mark-mono-black.svg" width="132" alt="mono black"></div>
+      <div class="name">svg/lumen-mark-mono-black.svg</div>
+      <div class="note">单色纯黑 #000000</div>
+    </div>
+    <div class="card" style="background:#000;border-color:#000">
+      <div class="body"><img src="svg/lumen-mark-mono-white.svg" width="132" alt="mono white"></div>
+      <div class="name" style="color:#9C9AA6">svg/lumen-mark-mono-white.svg</div>
+      <div class="note" style="color:#8B8794">单色纯白 #FFFFFF</div>
+    </div>
+    <div class="card">
+      <div class="body"><img src="svg/lumen-lockup-horizontal.svg" width="196" alt="lockup"></div>
+      <div class="name">svg/lumen-lockup-horizontal.svg</div>
+      <div class="note">横版组合，浅底</div>
+    </div>
+    <div class="card" style="background:var(--ink);border-color:var(--ink)">
+      <div class="body"><img src="svg/lumen-lockup-horizontal-dark.svg" width="196" alt="lockup dark"></div>
+      <div class="name" style="color:#9C9AA6">svg/lumen-lockup-horizontal-dark.svg</div>
+      <div class="note" style="color:#8B8794">横版组合，深底</div>
+    </div>
+    <div class="card">
+      <div class="body"><img src="png/transparent/lumen-icon-256.png" width="112" height="112" alt="png"></div>
+      <div class="name">png/transparent/lumen-icon-*.png</div>
+      <div class="note">1024 / 512 / 256 / 128 / 64 / 32</div>
+    </div>
+    <div class="card">
+      <div class="body"><img src="png/dark/lumen-icon-dark-256.png" width="112" height="112" alt="png dark"></div>
+      <div class="name">png/dark/lumen-icon-dark-*.png</div>
+      <div class="note">同上尺寸，画布 #1B1A20</div>
+    </div>
+    <div class="card">
+      <div class="body" style="color:var(--ink-3);font-size:12px;text-align:center;line-height:1.8">
+        .ico 16→256<br>.icns 16→1024
+      </div>
+      <div class="name">lumen-app-icon.ico / .icns</div>
+      <div class="note">逐尺寸重渲染后封装</div>
+    </div>
+  </div>
+
+  <h2>色板与对比度</h2>
+  <div class="swatches">
+    <div class="sw"><div class="chip" style="background:#6E56CF"></div><div class="txt"><b>#6E56CF</b>accent · 主标紫</div></div>
+    <div class="sw"><div class="chip" style="background:#7E68DC"></div><div class="txt"><b>#7E68DC</b>accent_hover · 渐变浅端</div></div>
+    <div class="sw"><div class="chip" style="background:#5A45B8"></div><div class="txt"><b>#5A45B8</b>accent_pressed · 渐变深端</div></div>
+    <div class="sw"><div class="chip" style="background:#EFEAFC"></div><div class="txt"><b>#EFEAFC</b>accent_soft · 光束末梢</div></div>
+    <div class="sw"><div class="chip" style="background:#DCD2F7"></div><div class="txt"><b>#DCD2F7</b>accent_border</div></div>
+    <div class="sw"><div class="chip" style="background:#FBFAFD"></div><div class="txt"><b>#FBFAFD</b>bg_chrome</div></div>
+    <div class="sw"><div class="chip" style="background:#1B1A20"></div><div class="txt"><b>#1B1A20</b>text_primary · 字标墨色</div></div>
+    <div class="sw"><div class="chip" style="background:#6A6875"></div><div class="txt"><b>#6A6875</b>text_secondary</div></div>
+  </div>
+
+  <div style="margin-top:16px">
+    <table>
+      <tr><th>组合</th><th>对比度</th><th>结论</th></tr>
+      <tr><td>白光束 / <b>#5A45B8</b></td><td><b>7.05:1</b></td><td>优，过 AA</td></tr>
+      <tr><td>白光束 / <b>#6E56CF</b></td><td><b>5.39:1</b></td><td>优，过 AA</td></tr>
+      <tr><td><b>#EFEAFC</b> / #6E56CF</td><td><b>4.58:1</b></td><td>良，过图形 3:1</td></tr>
+      <tr><td>白光束 / <b>#7E68DC</b></td><td><b>4.29:1</b></td><td>可，仅作图形，不作正文</td></tr>
+      <tr><td><b>#6E56CF</b> / 白底</td><td><b>5.39:1</b></td><td>优，浅底主标</td></tr>
+      <tr><td><b>#6E56CF</b> / #1B1A20</td><td><b>3.21:1</b></td><td>偏低，深底改用白色变体</td></tr>
+      <tr><td>白 / <b>#1B1A20</b></td><td><b>17.28:1</b></td><td>优，深底主标</td></tr>
+    </table>
+  </div>
+
+  <h2>规则速查</h2>
+  <div class="cols">
+    <div class="panel yes">
+      <h3>可以</h3>
+      <ul>
+        <li>浅底用 <code>lumen-mark.svg</code>，深底用 <code>lumen-mark-on-dark.svg</code></li>
+        <li>图标按整尺寸导出（16/32/48/64/128/256/512/1024）</li>
+        <li>lockup 总宽 ≥140px，符号与字标间距固定 40 单位</li>
+        <li>四周留白 ≥1X（X = 笔画宽，边长 13%）</li>
+      </ul>
+    </div>
+    <div class="panel no">
+      <h3>不可以</h3>
+      <ul>
+        <li>旋转、倾斜、镜像、拉伸（宽高比恒为 2.26:1）</li>
+        <li>加投影、发光、玻璃质感；改渐变方向或换紫色</li>
+        <li>描边空心化、拆折线、在折点加装饰</li>
+        <li>用系统字体排字标、做全大写 LUMEN、拆字母缩放</li>
+      </ul>
+    </div>
+  </div>
+
+  <footer>
+    颜色全部来自 <code>crates/lumen-ui/src/theme.rs</code> 的 <code>LIGHT</code> 主题，未新增色相。完整说明见
+    <code>docs/brand/brand.md</code>。本页仅用于预览，未接入应用图标、未改版本号。
+  </footer>
+
+</div>
+</body>
+</html>

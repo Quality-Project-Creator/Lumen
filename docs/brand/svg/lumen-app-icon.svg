@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Lumen">
+  <!-- Lumen app icon / 圆角方形底 + 光束 -->
+  <defs>
+    <linearGradient id="tile" x1="0.12" y1="0" x2="0.78" y2="1" gradientUnits="objectBoundingBox"><stop offset="0" stop-color="#7E68DC"/><stop offset="1" stop-color="#5A45B8"/></linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.14"/><stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+    <linearGradient id="beam" x1="14" y1="56" x2="80" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EFEAFC"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="230.71" fill="url(#tile)"/>
+  <rect width="1024" height="1024" rx="230.71" fill="url(#sheen)"/>
+  <g transform="translate(24.63 45.37) scale(10.3696)">
+    <path d="M 14 56 L 36 34 L 58 56 L 80 34" fill="none" stroke="url(#beam)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>
