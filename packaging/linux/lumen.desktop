@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Lumen
+GenericName=Archive Manager
+GenericName[zh_CN]=压缩包管理器
+Comment=Free, consistent archive workbench for Windows, macOS and Linux
+Comment[zh_CN]=免费、干净、三平台一致的压缩包工作台
+Exec=lumen %f
+Icon=lumen
+Terminal=false
+Categories=Utility;Archiving;
+MimeType=application/zip;application/x-7z-compressed;application/x-tar;application/gzip;application/x-bzip2;application/x-xz;application/zstd;
+Keywords=archive;zip;7z;tar;compress;extract;
+Keywords[zh_CN]=压缩包;压缩;解压;归档;
+StartupNotify=true
+StartupWMClass=lumen

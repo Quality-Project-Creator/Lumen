@@ -2866,8 +2866,9 @@ dependencies = [
 
 [[package]]
 name = "lumen"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "lumen-archive",
@@ -2881,7 +2882,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-archive"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bzip2",
  "flate2",
@@ -2897,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde",
@@ -2906,7 +2907,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-platform"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs",
  "lumen-core",
@@ -2918,7 +2919,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gpui",
  "lumen-archive",

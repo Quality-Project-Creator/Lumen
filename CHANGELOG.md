@@ -3,6 +3,40 @@
 本文件记录 Lumen 的版本变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.1] - 2026-12-20
+
+主题「打包与图标」：三平台应用图标真正进入产物，Windows 有 NSIS 安装程序、Linux 有 AppImage、
+macOS 有 dmg；功能与 0.2.0 一致。CI 分层（快速门禁 / 编译 / 性能 / 覆盖率）已合入 main。
+
+### 新增
+
+- **应用图标内嵌**：Windows 用 `embed-resource` 把 `docs/brand/lumen-app-icon.ico` 编进
+  `lumen.exe`（资源 ID 1）；macOS `.app` 带 `Contents/Resources/AppIcon.icns` 与
+  `CFBundleIconFile`/`CFBundleIconName`；Linux 提供 `lumen.desktop` 与 hicolor
+  16/32/48/64/128/256/512/1024 PNG，并打进 AppImage。
+- **Windows 安装程序（NSIS）**：安装目录选择、开始菜单与桌面快捷方式、卸载器与卸载注册表项、
+  可选文件关联（只写 `OpenWithProgids`，不抢默认程序），产物 `lumen-windows-x64-setup-vX.exe`。
+- **Linux AppImage**：`AppRun` + `.desktop` + 全套 hicolor 图标，保留原有 `tar.gz` 便携版。
+- **macOS dmg**：内含 `Lumen.app` 与 `/Applications` 快捷方式，`hdiutil verify` 校验；
+  仍然只做 ad-hoc 签名，不做公证。
+- **UPX**：固定 5.3.1，仅压缩 Windows `lumen.exe` 与 Linux `lumen`，`upx -t` 校验，
+  压缩率 ≥70% 只告警；NSIS 安装包不二次压缩。
+- **文档**：新增 [docs/packaging.md](docs/packaging.md)（三平台打包方式、UPX 取舍、本地构建、命名规则）。
+
+### 变更
+
+- `release.yml` 产物从 3 个增加到 6 个（每平台「安装包 + 便携版」），
+  `SHA256SUMS.txt` 同步为 6 行；发布正文区分安装包与便携版。
+- 版本号 0.2.1；新增 `embed-resource` 构建依赖（MIT，仅 Windows target）。
+- 品牌 PNG 补齐 16/48 两个尺寸，供 Linux hicolor 图标使用。
+
+### 说明
+
+- macOS **不使用 UPX**：会破坏代码签名/公证，且 UPX 不支持 arm64 Mach-O。
+- Windows 安装包与 macOS 应用仍未做代码签名/公证，SmartScreen 与 Gatekeeper 可能提示。
+- Linux `lumen.desktop` 使用 freedesktop 注册类别 `Categories=Utility;Archiving;`
+  （规格文本里的 `Archiver` 不是注册类别）。
+
 ## [0.2.0] - 2026-12-20
 
 主题「可信创建」：7Z 创建、AES-256 加密创建、创建后自检与手动校验、设置持久化。

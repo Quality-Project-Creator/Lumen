@@ -1,5 +1,15 @@
 name: Release
 
+# 只在 `v*` tag 上触发：构建三平台安装包 + 便携版，校验图标真的进了产物，
+# 然后创建 **draft** GitHub Release（核对 SHA256SUMS 后手动 publish）。
+#
+# 打包方式与本地复现见 docs/packaging.md。要点：
+# - Windows：UPX 压缩 lumen.exe → 嵌入图标断言 → NSIS 安装程序 → 便携 zip；
+# - Linux：UPX 压缩 lumen → AppImage（desktop + hicolor 图标）→ 便携 tar.gz；
+# - macOS：Lumen.app（AppIcon.icns）→ ad-hoc 签名 → dmg → 便携 tar.gz；**不用 UPX**；
+# - UPX 固定版本（env.UPX_VERSION），只压 Windows/Linux 主程序，安装包不二次压缩；
+# - 每个平台都有可失败的图标/打包断言，失败时打印实际值。
+
 on:
   push:
     tags: ["v*"]
@@ -13,12 +23,15 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # 固定版本，避免「今天能发、明天上游改了资产名就发不出去」。
+  UPX_VERSION: "5.3.1"
+  APPIMAGETOOL_VERSION: "1.9.1"
 
 jobs:
   package:
     name: package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -35,83 +48,326 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install Linux deps (GPUI)
+      - name: Install Linux deps (GPUI + 打包/校验工具)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
             libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libssl-dev pkg-config
+            libvulkan-dev libssl-dev pkg-config \
+            imagemagick desktop-file-utils
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
       - run: cargo build --release -p lumen --locked
 
-      # 打包脚本统一用 bash（三类 runner 都自带 bash）。
-      - name: Package (Linux)
+      # ------------------------------------------------------------------ Linux
+      - name: Package Linux (UPX + AppImage + tar.gz)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cp target/release/lumen dist/
+          mkdir -p dist build
+          cp target/release/lumen dist/lumen
+
+          echo "--- UPX ${UPX_VERSION} ---"
+          curl -fsSL -o build/upx.tar.xz \
+            "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
+          tar -xJf build/upx.tar.xz -C build
+          UPX="build/upx-${UPX_VERSION}-amd64_linux/upx"
+          chmod +x "$UPX"
+          "$UPX" --version | head -1
+
+          ORIGINAL=$(stat -c%s dist/lumen)
+          "$UPX" --best dist/lumen
+          "$UPX" -t dist/lumen
+          COMPRESSED=$(stat -c%s dist/lumen)
+          RATIO=$(awk -v a="$COMPRESSED" -v b="$ORIGINAL" 'BEGIN { printf "%.1f", 100 * a / b }')
+          echo "UPX: ${ORIGINAL} -> ${COMPRESSED} bytes (${RATIO}%)"
+          if awk -v r="$RATIO" 'BEGIN { exit !(r >= 70) }'; then
+            echo "::warning::UPX 压缩率 ${RATIO}% 未达到 <70% 的目标（仅告警，不失败）"
+          fi
+
+          echo "--- AppDir ---"
+          APPDIR=build/AppDir
+          rm -rf "$APPDIR"
+          mkdir -p \
+            "$APPDIR/usr/bin" \
+            "$APPDIR/usr/share/applications" \
+            "$APPDIR/usr/share/metainfo"
+          install -m755 dist/lumen "$APPDIR/usr/bin/lumen"
+          install -m644 packaging/linux/lumen.desktop "$APPDIR/usr/share/applications/lumen.desktop"
+          cp "$APPDIR/usr/share/applications/lumen.desktop" "$APPDIR/lumen.desktop"
+          for size in 16 32 48 64 128 256 512 1024; do
+            icon="docs/brand/png/transparent/lumen-icon-${size}.png"
+            install -Dm644 "$icon" "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/lumen.png"
+          done
+          # AppImage 规范要求 AppDir 根目录有一个名为 <Icon>.png 的图标。
+          install -m644 docs/brand/png/transparent/lumen-icon-256.png "$APPDIR/lumen.png"
+          # shellcheck disable=SC2016  # AppRun 里的 $0/$@ 要原样写入，不能在构建时展开
+          {
+            echo '#!/bin/sh'
+            echo 'HERE="$(dirname "$(readlink -f "$0")")"'
+            echo 'exec "$HERE/usr/bin/lumen" "$@"'
+          } > "$APPDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
+
+          echo "--- appimagetool ${APPIMAGETOOL_VERSION} ---"
+          curl -fsSL -o build/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+          chmod +x build/appimagetool
+          APPIMAGE="dist/${ARTIFACT}-${GITHUB_REF_NAME}.AppImage"
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 \
+            build/appimagetool --no-appstream "$APPDIR" "$APPIMAGE"
+
           cp README.md dist/
           tar -czf "dist/${ARTIFACT}-${GITHUB_REF_NAME}.tar.gz" -C dist lumen README.md
+          ls -lh dist
         env:
           ARTIFACT: ${{ matrix.artifact }}
 
-      - name: Package (macOS .app bundle)
+      - name: Assert Linux icons + desktop inside AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIMAGE="dist/${ARTIFACT}-${GITHUB_REF_NAME}.AppImage"
+          if [ ! -x "$APPIMAGE" ]; then
+            echo "AppImage 不存在或不可执行: $APPIMAGE" >&2
+            ls -l dist >&2
+            exit 1
+          fi
+
+          # 1) 源 desktop 文件原生通过校验（含产品规格要求的 Icon/Categories）。
+          desktop="packaging/linux/lumen.desktop"
+          desktop-file-validate "$desktop"
+          grep -qx 'Icon=lumen' "$desktop" || { echo "缺少 Icon=lumen，实际:"; grep '^Icon=' "$desktop"; exit 1; }
+          grep -qx 'Categories=Utility;Archiving;' "$desktop" || { echo "Categories 不符合规格，实际:"; grep '^Categories=' "$desktop"; exit 1; }
+
+          # 2) 解包 AppImage，逐项确认图标与 desktop 真的被打进去了。
+          rm -rf squashfs-root
+          "$APPIMAGE" --appimage-extract > /tmp/appimage-extract.log 2>&1 || {
+            echo "AppImage 解包失败:" >&2
+            cat /tmp/appimage-extract.log >&2
+            exit 1
+          }
+          root="squashfs-root"
+          test -x "$root/AppRun" || { echo "AppImage 缺少可执行 AppRun"; exit 1; }
+          test -x "$root/usr/bin/lumen" || { echo "AppImage 缺少 usr/bin/lumen"; exit 1; }
+          test -f "$root/usr/share/applications/lumen.desktop" || { echo "AppImage 缺少 desktop 文件"; exit 1; }
+          grep -qx 'Icon=lumen' "$root/usr/share/applications/lumen.desktop"
+          grep -qx 'Categories=Utility;Archiving;' "$root/usr/share/applications/lumen.desktop"
+
+          missing=0
+          for size in 16 32 48 64 128 256 512 1024; do
+            icon="$root/usr/share/icons/hicolor/${size}x${size}/apps/lumen.png"
+            if [ ! -f "$icon" ]; then
+              echo "缺少 hicolor 图标: $icon"
+              missing=1
+              continue
+            fi
+            actual=$(identify -format '%wx%h' "$icon")
+            echo "hicolor ${size}x${size}: $icon -> $actual"
+            if [ "$actual" != "${size}x${size}" ]; then
+              echo "图标尺寸不符: $icon 实际 ${actual}，期望 ${size}x${size}" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "--- 实际图标清单 ---" >&2
+            find "$root/usr/share/icons" -type f 2>/dev/null | sort >&2 || true
+            exit 1
+          fi
+
+      # ------------------------------------------------------------------ macOS
+      - name: Package macOS (.app + dmg + tar.gz)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
           APP="dist/Lumen.app"
+          rm -rf "$APP"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/release/lumen "$APP/Contents/MacOS/lumen"
-          VERSION="${GITHUB_REF_NAME#v}"
+          cp docs/brand/lumen-app-icon.icns "$APP/Contents/Resources/AppIcon.icns"
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleName</key><string>Lumen</string>
+            <key>CFBundleDisplayName</key><string>Lumen</string>
             <key>CFBundleIdentifier</key><string>app.lumen.Lumen</string>
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleExecutable</key><string>lumen</string>
+            <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+            <key>CFBundleIconName</key><string>AppIcon</string>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
             <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSHumanReadableCopyright</key><string>Lumen Team, MIT OR Apache-2.0</string>
           </dict>
           </plist>
           PLIST
+
+          # ad-hoc 签名（不做公证）：真实用户首次打开仍可能需要在「隐私与安全性」里放行。
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          mkdir -p build/dmg
+          rm -rf build/dmg/Lumen.app build/dmg/Applications
+          cp -R "$APP" build/dmg/
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname "Lumen" -srcfolder build/dmg -ov -format UDZO \
+            "dist/${ARTIFACT}-${GITHUB_REF_NAME}.dmg"
+          hdiutil verify "dist/${ARTIFACT}-${GITHUB_REF_NAME}.dmg"
+
           cp README.md dist/
           tar -czf "dist/${ARTIFACT}-${GITHUB_REF_NAME}.tar.gz" -C dist Lumen.app README.md
+          ls -lh dist
+          # 明确不使用 UPX：UPX 会破坏代码签名/公证，且不支持 arm64 Mach-O。
         env:
           ARTIFACT: ${{ matrix.artifact }}
 
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
+      - name: Assert macOS icon bundle
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cp target/release/lumen.exe dist/
-          cp README.md dist/
-          cd dist && 7z a "${ARTIFACT}-${GITHUB_REF_NAME}.zip" lumen.exe README.md
+          PLIST="dist/Lumen.app/Contents/Info.plist"
+          ICNS="dist/Lumen.app/Contents/Resources/AppIcon.icns"
+          plutil -lint "$PLIST"
+          echo "--- Info.plist 实际内容 ---"
+          plutil -p "$PLIST"
+          icon_file=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$PLIST")
+          icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$PLIST")
+          echo "CFBundleIconFile=$icon_file CFBundleIconName=$icon_name"
+          if [ "$icon_file" != "AppIcon.icns" ]; then
+            echo "CFBundleIconFile 不符，期望 AppIcon.icns，实际 $icon_file" >&2
+            exit 1
+          fi
+          if [ "$icon_name" != "AppIcon" ]; then
+            echo "CFBundleIconName 不符，期望 AppIcon，实际 $icon_name" >&2
+            exit 1
+          fi
+          if [ ! -f "$ICNS" ]; then
+            echo "缺少图标文件: $ICNS" >&2
+            ls -l dist/Lumen.app/Contents/Resources >&2
+            exit 1
+          fi
+          file "$ICNS" | tee /tmp/icns-file.txt
+          if ! grep -q 'Mac OS X icon' /tmp/icns-file.txt; then
+            echo "file 未把 $ICNS 识别为 icns" >&2
+            cat /tmp/icns-file.txt >&2
+            exit 1
+          fi
+          rm -rf /tmp/AppIcon.iconset
+          iconutil -c iconset "$ICNS" -o /tmp/AppIcon.iconset
+          ls /tmp/AppIcon.iconset
+          for png in icon_16x16.png icon_32x32.png icon_128x128.png icon_256x256.png icon_512x512@2x.png; do
+            if [ ! -f "/tmp/AppIcon.iconset/$png" ]; then
+              echo "icns 缺少尺寸 $png" >&2
+              ls /tmp/AppIcon.iconset >&2
+              exit 1
+            fi
+          done
+
+      # ------------------------------------------------------------------ Windows
+      - name: Package Windows (UPX + icon assertion + NSIS + zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "$env:GITHUB_REF_NAME".TrimStart("v")
+          New-Item -ItemType Directory -Force -Path dist, build | Out-Null
+          Copy-Item target/release/lumen.exe dist/lumen.exe
+
+          Write-Host "--- UPX $env:UPX_VERSION ---"
+          $upxUrl = "https://github.com/upx/upx/releases/download/v$env:UPX_VERSION/upx-$env:UPX_VERSION-win64.zip"
+          Invoke-WebRequest -Uri $upxUrl -OutFile build/upx.zip
+          Expand-Archive build/upx.zip -DestinationPath build/upx -Force
+          $upx = (Get-ChildItem build/upx -Recurse -Filter upx.exe | Select-Object -First 1).FullName
+          & $upx --version | Select-Object -First 1
+
+          $original = (Get-Item dist/lumen.exe).Length
+          & $upx --best dist/lumen.exe
+          if ($LASTEXITCODE -ne 0) { throw "UPX 压缩失败，退出码 $LASTEXITCODE" }
+          & $upx -t dist/lumen.exe
+          if ($LASTEXITCODE -ne 0) { throw "upx -t 校验失败，退出码 $LASTEXITCODE" }
+          $compressed = (Get-Item dist/lumen.exe).Length
+          $ratio = [math]::Round(100.0 * $compressed / $original, 1)
+          Write-Host "UPX: $original -> $compressed bytes ($ratio%)"
+          if ($ratio -ge 70) {
+            Write-Host "::warning::UPX 压缩率 $ratio% 未达到 <70% 的目标（仅告警，不失败）"
+          }
+
+          Write-Host "--- 可执行文件图标断言 ---"
+          Add-Type -AssemblyName System.Drawing
+          $exe = (Resolve-Path dist/lumen.exe).Path
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+          if ($null -eq $icon) { throw "ExtractAssociatedIcon 返回 null: $exe（图标没有嵌进 exe）" }
+          $bitmap = $icon.ToBitmap()
+          $nonEmpty = 0
+          for ($y = 0; $y -lt $bitmap.Height; $y++) {
+            for ($x = 0; $x -lt $bitmap.Width; $x++) {
+              if ($bitmap.GetPixel($x, $y).A -gt 0) { $nonEmpty++ }
+            }
+          }
+          $total = $bitmap.Width * $bitmap.Height
+          Write-Host "图标尺寸: $($bitmap.Width)x$($bitmap.Height); 非空像素: $nonEmpty / $total"
+          if ($bitmap.Width -lt 32 -or $bitmap.Height -lt 32) {
+            throw "图标尺寸过小: $($bitmap.Width)x$($bitmap.Height)，期望至少 32x32"
+          }
+          if ($nonEmpty -lt 16) { throw "图标几乎全透明（非空像素 $nonEmpty / $total）" }
+
+          Write-Host "--- NSIS 安装程序 ---"
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --yes --no-progress
+            $env:PATH += ";C:\Program Files (x86)\NSIS"
+          }
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            throw "makensis 不可用（NSIS 安装失败）"
+          }
+          $setup = "dist/lumen-windows-x64-setup-$env:GITHUB_REF_NAME.exe"
+          makensis -V3 `
+            -DVERSION=$version `
+            -DEXE="$((Resolve-Path dist/lumen.exe).Path)" `
+            -DOUTFILE="$((Join-Path (Get-Location) $setup))" `
+            -DICON="$((Resolve-Path docs/brand/lumen-app-icon.ico).Path)" `
+            packaging/windows/lumen.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis 失败，退出码 $LASTEXITCODE" }
+          if (-not (Test-Path $setup)) { throw "NSIS 没有产出 $setup" }
+          $setupSize = (Get-Item $setup).Length
+          Write-Host "安装包: $setup ($setupSize bytes)"
+          if ($setupSize -lt 1MB) { throw "安装包体积异常: $setupSize bytes" }
+
+          Copy-Item README.md dist/
+          Remove-Item dist/lumen-windows-x64-*.zip -ErrorAction SilentlyContinue
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) { $sevenZip = "C:\Program Files\7-Zip\7z.exe" }
+          & $sevenZip a "dist/$env:ARTIFACT-$env:GITHUB_REF_NAME.zip" dist/lumen.exe dist/README.md
+          if ($LASTEXITCODE -ne 0) { throw "7z 打包失败，退出码 $LASTEXITCODE" }
+          Get-ChildItem dist | Format-Table Name, Length
         env:
           ARTIFACT: ${{ matrix.artifact }}
 
-      # 各平台写**唯一文件名**的校验和：三个 package job 若都写 SHA256SUMS.txt，
-      # publish 用 merge-multiple 下载时会互相覆盖，最后只剩一个平台（v0.1.0-beta 的实际问题）。
-      # 只对本平台自己的产物取校验和，避免把目录里的其他文件也算进去。
+      # ------------------------------------------------------------ 校验和
+      # 每平台写**唯一文件名**的校验和：publish 用 merge-multiple 下载时，
+      # 三份 SHA256SUMS.txt 会互相覆盖（v0.1.0-beta 的实际问题）。
       - name: Generate checksum
         shell: bash
         run: |
           set -euo pipefail
           cd dist
           : > "${CHECKSUM}"
-          for file in "${ARTIFACT}"-*.tar.gz "${ARTIFACT}"-*.zip; do
+          # 用 glob 而不是 `find -printf`：macOS 的 BSD find 不支持 -printf。
+          for file in *.tar.gz *.zip *.exe *.AppImage *.dmg; do
             [ -e "$file" ] || continue
             if command -v sha256sum >/dev/null 2>&1; then
               sha256sum "$file" >> "${CHECKSUM}"
@@ -121,11 +377,11 @@ jobs:
           done
           if [ ! -s "${CHECKSUM}" ]; then
             echo "没有找到可校验的产物，${CHECKSUM} 为空" >&2
+            ls -l >&2
             exit 1
           fi
           cat "${CHECKSUM}"
         env:
-          ARTIFACT: ${{ matrix.artifact }}
           CHECKSUM: ${{ matrix.checksum }}
 
       - uses: actions/upload-artifact@v4
@@ -144,7 +400,7 @@ jobs:
           path: dist
           merge-multiple: true
       # 按固定顺序（linux → macos → windows）合并成一份 SHA256SUMS.txt。
-      # 缺任何一份、或合并结果为空都直接失败，避免又发出只有一行的校验和。
+      # 本版开始每个平台各有「便携版 + 安装包」两个文件，合并后应为 6 行。
       - name: Merge checksums
         shell: bash
         run: |
@@ -153,16 +409,19 @@ jobs:
           for part in SHA256SUMS-linux.txt SHA256SUMS-macos.txt SHA256SUMS-windows.txt; do
             if [ ! -s "dist/${part}" ]; then
               echo "缺少平台校验和 ${part}（package job 可能失败或未上传）" >&2
+              ls -l dist >&2
               exit 1
             fi
             cat "dist/${part}" >> SHA256SUMS.txt
           done
-          if [ ! -s SHA256SUMS.txt ]; then
-            echo "合并后的 SHA256SUMS.txt 为空" >&2
+          lines=$(wc -l < SHA256SUMS.txt)
+          if [ "$lines" -ne 6 ]; then
+            echo "SHA256SUMS.txt 应为 6 行（3 平台 × 便携版/安装包），实际 ${lines} 行" >&2
+            cat SHA256SUMS.txt >&2
             exit 1
           fi
           rm -f dist/SHA256SUMS-*.txt
-          echo "--- SHA256SUMS.txt ---"
+          echo "--- SHA256SUMS.txt (${lines} 行) ---"
           cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
@@ -171,20 +430,31 @@ jobs:
             dist/*
             SHA256SUMS.txt
           body: |
-            Lumen ${{ github.ref_name }} —「可信创建」
+            Lumen ${{ github.ref_name }} —「打包与图标」
 
-            本版新增：7Z 创建（LZMA2、空目录与时间戳）、ZIP / 7Z AES-256 加密创建、
-            创建后自检与手动校验、创建/解压偏好持久化；密码不进入日志、诊断与设置文件。
+            本版把 Lumen 从「单个可执行文件」做成可安装的桌面应用：三平台应用图标内嵌、
+            Windows NSIS 安装程序、Linux AppImage、macOS dmg；功能与 0.2.0 一致（CI 分层 + 打包）。
 
             ### 产物
 
-            | 平台 | 文件 |
-            | --- | --- |
-            | Windows x64 | `lumen-windows-x64-${{ github.ref_name }}.zip` |
-            | macOS（通用） | `lumen-macos-${{ github.ref_name }}.tar.gz`（含 `Lumen.app`） |
-            | Linux x64 | `lumen-linux-x64-${{ github.ref_name }}.tar.gz` |
+            | 平台 | 安装包（推荐） | 便携版 |
+            | --- | --- | --- |
+            | Windows x64 | `lumen-windows-x64-setup-${{ github.ref_name }}.exe`（NSIS：安装目录、开始菜单/桌面快捷方式、卸载器、可选文件关联） | `lumen-windows-x64-${{ github.ref_name }}.zip`（解压即用） |
+            | macOS（Apple Silicon） | `lumen-macos-${{ github.ref_name }}.dmg`（拖入 Applications） | `lumen-macos-${{ github.ref_name }}.tar.gz`（含 `Lumen.app`） |
+            | Linux x64 | `lumen-linux-x64-${{ github.ref_name }}.AppImage`（desktop + hicolor 图标） | `lumen-linux-x64-${{ github.ref_name }}.tar.gz`（单个可执行文件） |
 
-            三个平台产物与合并后的 `SHA256SUMS.txt`（三行校验和）都在附件中。
+            **安装包 vs 便携版**：安装包会写入系统集成（快捷方式、卸载项；Windows 可选把 Lumen
+            加入 `.zip/.7z/.tar` 等文件的「打开方式」，但不改默认程序），卸载时清理干净；
+            便携版不写注册表/系统目录，解压或 `chmod +x` 后直接运行。
+
+            ### 打包说明
+
+            - Windows / Linux 主程序用 UPX 5.3.1 压缩并 `upx -t` 校验；NSIS 安装包本身不再二次压缩。
+            - macOS **不使用 UPX**（会破坏代码签名/公证，且不支持 arm64 Mach-O），仅做 ad-hoc 签名，未公证。
+            - 应用图标已内嵌：Windows 资源 ID 1、macOS `Contents/Resources/AppIcon.icns`、
+              Linux `.desktop` + hicolor 16–1024 PNG。
+
+            `SHA256SUMS.txt` 共 6 行（3 平台 × 2 个文件）。
 
             ### 校验方法
 
@@ -196,10 +466,9 @@ jobs:
 
             ### 已知限制
 
-            - 7Z 固实块上限 64 MiB，压缩率可能略低于 7-Zip 默认的无限固实块；
-            - 7Z 创建为单线程 LZMA2，512 MiB 不可压缩数据约需 4 分钟；
-            - ZIP AES 在 Windows 资源管理器与部分旧工具中不能直接打开，请改用 7Z 或 7-Zip / WinRAR；
-            - 加密包密码无法找回；
-            - 仍是未签名、无安装器的可执行压缩包；安装器、签名与文件关联在后续版本补齐。
+            - macOS 未公证、未使用开发者证书：首次打开需在「隐私与安全性」里放行；
+            - Linux AppImage 需要 FUSE，或用 `--appimage-extract-and-run` 运行；
+            - 文件关联是可选项且只写 `OpenWithProgids`，不会抢系统默认程序；
+            - 仍是未签名的 Windows 安装包：SmartScreen 可能提示「未知发布者」。
 
-            完整说明见 `docs/release-notes-0.2.0.md`；已知限制与架构细节见 `docs/architecture.md` 第 13 章。
+            完整说明见 `docs/release-notes-v0.2.1.md` 与 `docs/packaging.md`。

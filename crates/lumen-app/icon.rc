@@ -1,0 +1,5 @@
+// Lumen 可执行文件图标（Windows）。
+//
+// ID 1 是资源管理器/任务栏读取的默认图标位；路径相对本 crate 根目录
+// （build.rs 的 cwd 由 Cargo 固定为 manifest dir）。
+1 ICON "../../docs/brand/lumen-app-icon.ico"
