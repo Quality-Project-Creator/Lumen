@@ -1,0 +1,22 @@
+name: e2e-smoke
+
+# PR 门禁：只跑冒烟集（核心路径 9 个用例），目标 8 分钟内出结论。
+#
+# 这里的 job 只是「入口」：矩阵、构建、运行时依赖、artifact 与判据全部在
+# `.github/workflows/e2e.yml`（可复用 workflow）里，与全量集共用同一份实现。
+on:
+  pull_request:
+  merge_group:
+
+concurrency:
+  group: e2e-smoke-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: smoke
+    uses: ./.github/workflows/e2e.yml
+    with:
+      suite: smoke
+      # PR 产物留 7 天足够定位问题，也省存储额度。
+      retention_days: 7

@@ -43,7 +43,7 @@ enum ArtifactKind {
 
 /// 清理某个目录下我们自己的、超过 24 小时的残留，返回清理数量。
 ///
-/// 只处理 [`STAGE_PREFIX`] / [`CREATE_PREFIX`] / [`PROBE_PREFIX`] 开头、
+/// 只处理 `STAGE_PREFIX` / `CREATE_PREFIX` / `PROBE_PREFIX`（私有常量）开头、
 /// 且名字符合 `tempfile` 随机命名模式的条目；其余内容一律不碰（LS-10）。
 pub fn cleanup_stale_artifacts(dir: &Path) -> usize {
     cleanup_in(

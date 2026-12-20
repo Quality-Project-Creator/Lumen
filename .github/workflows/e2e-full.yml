@@ -1,0 +1,37 @@
+name: e2e-full
+
+# 全量集：27 个用例 + 完整的解压/创建/加密/校验覆盖。
+# - 每日 03:00 UTC 定时跑一次（发现「只有夜间环境才暴露」的问题）；
+# - 手动 workflow_dispatch（可选 smoke 复跑，便于对比）；
+# - push tag `v*`：发布前门禁。
+#
+# 与 PR 冒烟集共用 `.github/workflows/e2e.yml`，没有第二份脚本或第二套判据。
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "用例集"
+        type: choice
+        options: [full, smoke]
+        default: full
+      retention_days:
+        description: "artifact 保留天数"
+        type: string
+        default: "14"
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: e2e-full-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full:
+    name: full (${{ inputs.suite || 'full' }})
+    uses: ./.github/workflows/e2e.yml
+    with:
+      # schedule / tag 没有 inputs，统一按 full 处理。
+      suite: ${{ inputs.suite || 'full' }}
+      retention_days: ${{ fromJSON(inputs.retention_days || '14') }}

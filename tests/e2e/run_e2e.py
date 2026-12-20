@@ -3,12 +3,19 @@
 
 用法（CI 与本地一致）：
     python tests/e2e/run_e2e.py --exe target/release/lumen --artifacts artifacts/e2e
+    python tests/e2e/run_e2e.py --exe target/release/lumen --suite smoke   # PR 冒烟集
+
+分层（详见 docs/e2e.md 与 docs/ci.md）：
+- `--suite smoke`：PR 门禁，只跑带 `smoke` 标签的核心路径（约 9 个用例，目标 8 分钟内出结论）；
+- `--suite full`（默认）：全部用例，由每日 schedule / workflow_dispatch / tag 前的 workflow 触发。
+两套共用同一份用例实现、同一套产物与判据，没有第二份脚本。
 
 规则：
 - 应用始终以 **GUI 方式**启动（不带压缩包参数），所有打开/解压/创建都通过真实输入完成；
   命令行工具（7z / zipfile）只用于生成样本与计算期望值，绝不代替 GUI 操作。
 - 每个用例从首页开始，结束后回到首页；失败会保留截图、窗口标题与 traceback。
 - 解压产物做逐条目比对（名称、大小、SHA256），并检查不应出现的越界文件。
+- 录像必须能被 `ffprobe` 判定可播放；失败时先用截图合成兜底，仍然失败就让进程以非零退出。
 """
 
 from __future__ import annotations
@@ -89,6 +96,14 @@ class Case:
 
 
 CASES: list[Case] = []
+
+# 用例集：`smoke` 是 PR 门禁（核心路径），`full` 是全部用例。
+# 用标签而不是再写一份用例清单：新增用例只需在装饰器里决定是否进冒烟集，
+# 两套 workflow 因此共享同一个真相来源（禁止复制两份逻辑）。
+SUITES = {
+    "smoke": "PR 冒烟集（打开/解压/创建/安全/校验/导航核心路径）",
+    "full": "全量集（每日 schedule、手动 dispatch、tag 前）",
+}
 
 
 def case(name: str, description: str, tags: list[str] | None = None):
@@ -884,7 +899,7 @@ def window_controls(h: Harness) -> str:
 @case(
     "input_component",
     "输入组件：选区/Ctrl+A/C/V/X、Home/End、多字节输入与密码不可复制",
-    ["ui", "input"],
+    ["ui", "input", "smoke"],
 )
 def input_component(h: Harness) -> str:
     # 新输入组件在启动时就为 8 个字段建好了实体（旧的自绘光标/命中代码已删除）。
@@ -959,7 +974,7 @@ def input_component(h: Harness) -> str:
     return "选区/复制/粘贴/剪切/Home/End/多字节输入与密码不可复制均通过"
 
 
-@case("extract_zip", "打开 ZIP、浏览、全量解压并逐条目校验", ["open", "extract"])
+@case("extract_zip", "打开 ZIP、浏览、全量解压并逐条目校验", ["open", "extract", "smoke"])
 def extract_zip(h: Harness) -> str:
     path = h.archive("basic.zip")
     entries = h.entries("basic.zip")
@@ -973,7 +988,7 @@ def extract_zip(h: Harness) -> str:
     return f"{count} 个文件逐条目一致"
 
 
-@case("extract_7z", "打开 7Z 并全量校验", ["open", "extract"])
+@case("extract_7z", "打开 7Z 并全量校验", ["open", "extract", "smoke"])
 def extract_7z(h: Harness) -> str:
     path = h.data / "archives" / "basic.7z"
     if not path.exists():
@@ -1038,7 +1053,7 @@ def empty_and_dirs(h: Harness) -> str:
     return "空包无产物、空目录已恢复"
 
 
-@case("corrupt_and_unsupported", "损坏包/不支持格式的错误态不残留旧包", ["error"])
+@case("corrupt_and_unsupported", "损坏包/不支持格式的错误态不残留旧包", ["error", "smoke"])
 def corrupt_and_unsupported(h: Harness) -> str:
     h.open_archive(h.data / "archives" / "basic.zip")
     h.key("ctrl+2")
@@ -1089,7 +1104,7 @@ def header_encrypted_7z(h: Harness) -> str:
     return f"{count} 个文件解出，密码框回显为圆点"
 
 
-@case("zipslip", "路径穿越条目被忽略，且列表/计数一致（报告 §4.3）", ["safety"])
+@case("zipslip", "路径穿越条目被忽略，且列表/计数一致（报告 §4.3）", ["safety", "smoke"])
 def zipslip(h: Harness) -> str:
     name = "zipslip.zip"
     path = h.archive(name)
@@ -1452,7 +1467,7 @@ def sevenzip_listing(h: Harness, target: Path, password: str | None = None) -> s
     return result.stdout
 
 
-@case("create_zip", "新建 ZIP：内容、SHA256 与时间戳（报告 §4.1）", ["create"])
+@case("create_zip", "新建 ZIP：内容、SHA256 与时间戳（报告 §4.1）", ["create", "smoke"])
 def create_zip(h: Harness) -> str:
     destination = h.fresh_destination("created")
     source = h.data / "src"
@@ -1540,7 +1555,7 @@ def open_create_sheet(h: Harness, shortcut: str, expected_format: str | None = N
     h.screenshot("create-sheet")
 
 
-@case("create_7z", "新建 7Z：LZMA2、空目录、0 B、中文/空格/emoji 与时间戳（报告 §4.0）", ["create"])
+@case("create_7z", "新建 7Z：LZMA2、空目录、0 B、中文/空格/emoji 与时间戳（报告 §4.0）", ["create", "smoke"])
 def create_7z(h: Harness) -> str:
     destination = h.fresh_destination("created-7z")
     source = h.data / "src"
@@ -1689,7 +1704,7 @@ def create_zip_aes(h: Harness) -> str:
     return f"ZIP AES-256，{len(encrypted_entries)} 个加密条目，7z 可解密、zipfile 不可读"
 
 
-@case("verify_archive_ok", "手动校验正常压缩包：Ctrl+Shift+T、进度与结论（报告 §4.3）", ["verify"])
+@case("verify_archive_ok", "手动校验正常压缩包：Ctrl+Shift+T、进度与结论（报告 §4.3）", ["verify", "smoke"])
 def verify_archive_ok(h: Harness) -> str:
     name = "basic.zip"
     h.archive(name)
@@ -1846,7 +1861,7 @@ def double_click_open_external(h: Harness) -> str:
     return "临时目录已生成 readme.txt"
 
 
-@case("exit_to_home", "Esc / Ctrl+W 返回首页（报告 §2.3）", ["ui"])
+@case("exit_to_home", "Esc / Ctrl+W 返回首页（报告 §2.3）", ["ui", "smoke"])
 def exit_to_home(h: Harness) -> str:
     h.archive("basic.zip")
     h.open_archive(h.data / "archives" / "basic.zip")
@@ -1921,6 +1936,15 @@ def run_case(harness: Harness, item: Case) -> dict:
     return result
 
 
+def _video_check_line(check: dict | None) -> str:
+    """把 ffprobe 校验结果压成一行（报告里一眼看出「有没有录像、可不可播放」）。"""
+    if not check:
+        return "未校验"
+    if check.get("ok"):
+        return f"通过（{check.get('codec')}，{check.get('duration')}s）"
+    return f"失败：{check.get('error')}"
+
+
 def write_reports(artifacts: Path, payload: dict) -> None:
     report_dir = artifacts / "report"
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -1931,11 +1955,14 @@ def write_reports(artifacts: Path, payload: dict) -> None:
         "# Lumen GUI E2E 报告",
         "",
         f"- 平台：`{payload['platform']}`",
+        f"- 用例集：`{payload.get('suite', 'full')}`（{payload.get('suite_label', '')}），"
+        f"{payload.get('suite_cases', len(payload['cases']))} 个用例",
         f"- 开始：{payload['started']}　耗时：{payload['duration']}s",
         f"- 应用：`{payload['exe']}`",
         f"- 权限：`{json.dumps(payload['permissions'], ensure_ascii=False)}`",
         f"- 录像：`{payload.get('video') or '无'}`"
         + (f"（{'; '.join(payload.get('video_notes') or [])}）" if payload.get("video_notes") else ""),
+        f"- 录像校验（ffprobe）：{_video_check_line(payload.get('video_check'))}",
         "",
         "| 用例 | 结果 | 耗时(s) | 说明 / 失败原因 |",
         "| --- | --- | --- | --- |",
@@ -1956,6 +1983,62 @@ def write_reports(artifacts: Path, payload: dict) -> None:
         ]
     )
     (report_dir / "e2e-report.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def probe_video(path: Path) -> dict:
+    """用 ffprobe 独立校验录像（artifact 规范要求：mp4 必须可播放）。
+
+    返回值写进报告，失败时由 `main()` 让进程非零退出：
+    - 文件不存在 / 过小 → 失败；
+    - 没有 ffprobe → 失败（CI 装了 ffmpeg，缺 ffprobe 说明环境没装好，不能当通过）；
+    - 没有视频流或时长为 0 → 失败。
+    """
+    result: dict = {"path": str(path), "ok": False, "error": None, "codec": None, "duration": None}
+    if not path.exists() or path.stat().st_size <= 1024:
+        result["error"] = "录像文件缺失或过小"
+        return result
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        result["error"] = "缺少 ffprobe，无法校验录像（应安装 ffmpeg）"
+        return result
+    probe = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if probe.returncode != 0:
+        result["error"] = f"ffprobe 读取失败：{probe.stderr.strip()[:200]}"
+        return result
+    try:
+        streams = json.loads(probe.stdout or "{}").get("streams") or []
+    except json.JSONDecodeError as error:
+        result["error"] = f"ffprobe 输出无法解析：{error}"
+        return result
+    if not streams:
+        result["error"] = "ffprobe 未找到视频流"
+        return result
+    stream = streams[0]
+    result["codec"] = stream.get("codec_name")
+    try:
+        result["duration"] = round(float(stream.get("duration") or 0.0), 2)
+    except (TypeError, ValueError):
+        result["duration"] = 0.0
+    if not result["duration"]:
+        result["error"] = "视频流时长为 0"
+        return result
+    result["ok"] = True
+    return result
 
 
 def copy_logs(artifacts: Path) -> None:
@@ -2004,6 +2087,12 @@ def main() -> int:
     parser.add_argument("--data", default=None, help="样本目录（默认 artifacts/data）")
     parser.add_argument("--no-video", action="store_true")
     parser.add_argument("--only", default=None, help="只跑匹配的用例（逗号分隔）")
+    parser.add_argument(
+        "--suite",
+        choices=sorted(SUITES),
+        default="full",
+        help="用例集：smoke=PR 冒烟（带 smoke 标签的核心路径），full=全部（默认）",
+    )
     parser.add_argument(
         "--self-test",
         action="store_true",
@@ -2067,9 +2156,18 @@ def main() -> int:
             )
             drv.log(f"BLOCKED：{blocked_reason}")
         selected = CASES
+        if args.suite == "smoke":
+            selected = [item for item in CASES if "smoke" in item.tags]
+            if not selected:
+                print("冒烟集为空：没有用例带 smoke 标签", file=sys.stderr)
+                return 2
         if args.only:
             wanted = {name.strip() for name in args.only.split(",")}
-            selected = [item for item in CASES if item.name in wanted]
+            selected = [item for item in selected if item.name in wanted]
+        print(
+            f"用例集：{args.suite}（{SUITES[args.suite]}），共 {len(selected)} 个用例",
+            flush=True,
+        )
         for item in selected:
             if blocked_reason:
                 cases.append(
@@ -2106,6 +2204,21 @@ def main() -> int:
         harness.shutdown()
         copy_logs(artifacts)
 
+    # 录像门禁：artifact 规范要求每轮都有可播放 mp4（ffprobe 判定）。
+    # `Recorder.stop()` 内部已按「实时录像 → 帧合成 → 截图幻灯片」逐级兜底；
+    # 这里再用 ffprobe 独立验一次，并把结论写进报告。
+    video_check = None
+    if not args.no_video and not blocked_reason and not restricted_reason:
+        video_check = probe_video(harness.recorder.path)
+        if video_check["ok"]:
+            print(
+                f"录像校验通过：{video_check['path']}（{video_check['codec']}，"
+                f"{video_check['duration']}s）",
+                flush=True,
+            )
+        else:
+            video_error = video_error or video_check["error"]
+
     summary = {
         "pass": sum(1 for item in cases if item["status"] == "PASS"),
         "fail": sum(1 for item in cases if item["status"] == "FAIL"),
@@ -2116,12 +2229,16 @@ def main() -> int:
         "platform": drv.platform.platform(),
         "python": sys.version,
         "exe": str(Path(args.exe).resolve()),
+        "suite": args.suite,
+        "suite_label": SUITES[args.suite],
+        "suite_cases": len(selected),
         "started": started_at,
         "duration": round(time.time() - started, 2),
         "permissions": permissions,
         "video": str(harness.recorder.path.relative_to(artifacts))
         if harness.recorder.path.exists()
         else None,
+        "video_check": video_check,
         "input_probe": probe,
         "video_error": video_error,
         "video_notes": harness.recorder.notes,
@@ -2160,6 +2277,19 @@ def main() -> int:
             encoding="utf-8",
         )
         return 0
+    if video_error:
+        (artifacts / "report" / "VIDEO-INVALID.md").write_text(
+            "# 录像不可用\n\n"
+            f"原因：{video_error}\n\n"
+            "`report/e2e-report.json` 的 `video_check` 记录了 ffprobe 的实际输出。\n"
+            "排查顺序：\n"
+            "1. `video_notes`：实时录像 / 帧合成 / 截图幻灯片哪一级失败；\n"
+            "2. Linux 需要 `ffmpeg` 与可用的 `DISPLAY`（Xvfb）；Windows 需要 `gdigrab`；\n"
+            "3. macOS 需要屏幕录制权限，否则退回 `screencapture` 抓帧合成。\n",
+            encoding="utf-8",
+        )
+        # 没有可播放录像就不是完整的一轮 E2E：保持 CI 红色并指向证据。
+        return 1
     return 1 if summary["fail"] else 0
 
 

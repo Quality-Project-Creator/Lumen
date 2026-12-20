@@ -1,12 +1,19 @@
 name: CI
 
+# 分层与耗时说明见 docs/ci.md。要点：
+#
+# - `push` 只监听 main 与 tag：功能分支由 `pull_request` 触发，
+#   同一份代码不会「push 一次 + PR 一次」跑两遍（并发组再兜一层取消旧运行）。
+# - 快速门禁（fmt / deny / audit）与重活（clippy / test / build / perf / coverage）分层，
+#   任何一层红了都会在 1–3 分钟内看到第一条结论。
+# - Linux 构建依赖走 `.github/actions/linux-gui-deps`，与 e2e.yml 共用一份 apt 列表。
 on:
   push:
-    branches: ["**"]
+    branches: [main]
+    tags: ["v*"]
   pull_request:
+  merge_group:
 
-# 同一分支的 push 与 PR 共用一个并发组：新提交会取消旧运行，
-# 避免「push 一次 + PR 一次」把同一份代码跑两遍（QA 最终报告第六节）。
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
@@ -14,8 +21,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # 文档构建把警告当错误：公开 API 缺文档 / 断链不应该等到发布才发现。
+  RUSTDOCFLAGS: -D warnings
 
 jobs:
+  # ---------------------------------------------------------------- 快速门禁
   fmt:
     name: fmt
     runs-on: ubuntu-latest
@@ -25,8 +35,39 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      # rustfmt 不需要依赖，十几秒就能给出第一条结论。
       - run: cargo fmt --all -- --check
 
+  deny:
+    name: deny (licenses / advisories / bans)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # 不用 `EmbarkStudios/cargo-deny-action@v2`：它每次都拉取镜像里的最新 CLI，
+      # 上游行为一变门禁就会莫名变红。这里固定 CLI 版本（与本地验证一致）。
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - run: cargo deny --all-features --locked check
+
+  audit:
+    name: audit (RUSTSEC 公告)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # deny 的 `[advisories]` 与 audit 有重叠，但 audit 直接读 RUSTSEC 数据库、
+      # 默认对 yanked / 未维护 crate 也会提示，作为第二道独立信号保留（QA-B1）。
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.21.2
+      - run: cargo audit --file Cargo.lock
+      - name: Summary
+        if: always()
+        run: echo "RUSTSEC 数据库会每日更新；audit 变红时先看是否为刚披露的公告。" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- 编译门禁
   clippy:
     name: clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -42,15 +83,13 @@ jobs:
           components: clippy
       - name: Install Linux deps (GPUI)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
-            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libssl-dev pkg-config
+        uses: ./.github/actions/linux-gui-deps
+      # PR 只读缓存、main/tag 才写回：避免几十个 PR 互相覆盖同一份缓存，
+      # 让「命中率随分支噪声抖动」变成稳定的热缓存。
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
@@ -66,15 +105,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux deps (GPUI)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
-            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libssl-dev pkg-config
+        uses: ./.github/actions/linux-gui-deps
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+      # 属性测试（proptest）就在这个命令里：`--all-targets` 包含 tests/ 下的
+      # `prop_paths` / `prop_text_model` / `prop_archive`，每属性 128–256 个 case。
       - run: cargo test --workspace --all-targets --locked
 
   build:
@@ -90,19 +127,71 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux deps (GPUI)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
-            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libssl-dev pkg-config
+        uses: ./.github/actions/linux-gui-deps
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
       - run: cargo build --workspace --release --locked
 
-  perf-smoke:
-    name: perf-smoke (7z 512 MiB / 内存上界)
+  docs:
+    name: docs (cargo doc -D warnings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux deps (GPUI)
+        uses: ./.github/actions/linux-gui-deps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-docs
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+      - run: cargo doc --workspace --no-deps --locked
+      - name: Upload rustdoc
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdoc-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: target/doc/
+
+  msrv:
+    name: msrv (1.100.0 固定)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # 为什么固定 1.100.0 而不是 Cargo.toml 里的 `rust-version = "1.85"`：
+      # 依赖链的实际下限早就不在 1.85 —— `zip 9.9` 要 1.89、`sevenz-rust2` 要 1.93、
+      # `oo7 0.7.3` 要 1.95，而 `gpui-macros 0.3.0` 用了 1.100 前后才稳定的 std 能力。
+      # 因此这里按「已验证可编译的固定版本」做门禁（docs/ci.md「MSRV」有完整记录），
+      # 任何依赖升级把下限再抬高、或代码里用了更新版本才有的特性，都会在这里变红。
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+      - name: Install Linux deps (GPUI)
+        uses: ./.github/actions/linux-gui-deps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-msrv
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+      # 只做 `check`：不产出二进制，验证「这个固定版本真能编译整个 workspace」即可。
+      # `--all-targets` 会把测试（含 proptest）也检查一遍，避免「库能编译、测试不能」。
+      - run: cargo check --workspace --all-targets --locked
+      - name: Note declared rust-version
+        if: always()
+        run: |
+          declared=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0].get("rust_version"))')
+          echo "Cargo.toml 声明 rust-version=$declared；本 job 固定 1.100.0（见 docs/ci.md）" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$declared" != "1.100" ] && [ "$declared" != "1.100.0" ]; then
+            echo "::warning::声明的 rust-version=$declared 与实际依赖下限不一致，建议在下一版本修正"
+          fi
+
+  # ---------------------------------------------------------------- 性能与资源
+  perf:
+    name: perf (7Z 峰值内存 / tar.xz / 1500+10000 条目)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -111,19 +200,78 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-perf
-      # PC-01：512 MiB 输入创建 7Z，断言峰值 RSS ≤ 384 MiB。
-      # debug 构建的耗时不代表发布性能，所以固定 release。
-      - run: cargo test --release -p lumen-archive --test perf_smoke --locked -- --ignored --nocapture
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+      # 阈值型用例默认 `#[ignore]`（debug 构建太慢、内存口径也不同），这里用 release 显式执行：
+      # - perf_smoke：512 MiB 输入创建 7Z，峰值 RSS ≤ 384 MiB；
+      # - perf_regression：tar.xz 打开峰值 RSS/耗时、1500 与 10000 条目打开耗时。
+      # 只在 Linux 跑：峰值内存取自 /proc/self/status，且阈值按 ubuntu-latest 校准（见 tests 顶部注释）。
+      # 系统 xz 只用于生成 .tar.xz 样本（ubuntu-latest 自带）。
+      - run: |
+          cargo test --release -p lumen-archive \
+            --test perf_smoke --test perf_regression \
+            --locked -- --ignored --nocapture 2>&1 | tee perf.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### 性能与资源回归（release）"
+            echo '```'
+            grep -E "峰值 RSS|打开：|7z：" perf.log || echo "没有实测输出（编译失败或未执行）"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload perf log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-log-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: perf.log
 
-  deny:
-    name: deny (licenses / advisories)
+  # ---------------------------------------------------------------- 覆盖率基线
+  coverage:
+    name: coverage (基线，不设硬门槛)
+    # 覆盖率跑一遍全量测试等同再花一次 test 的时间，所以只在 main / tag 上记录基线；
+    # PR 不重复付出这份成本（需要时手动 dispatch 本 workflow 也行）。
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      # 不用 `EmbarkStudios/cargo-deny-action@v2`：它每次都拉取镜像里的最新 CLI，
-      # 上游行为一变门禁就会莫名变红。这里固定 CLI 版本（与本地验证一致）。
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - name: Install Linux deps (GPUI)
+        uses: ./.github/actions/linux-gui-deps
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.22.3
-      - run: cargo deny --all-features --locked check
+          tool: cargo-llvm-cov@0.6.16
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-coverage
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # 先记录基线（不设门槛）：`lcov` 作为 artifact，`summary-only` 写进 job summary。
+      # 收紧要等基线稳定几周，再按 crate 设阈值（见 docs/ci.md）。
+      - name: Collect coverage
+        run: |
+          cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+          cargo llvm-cov report --summary-only | tee coverage-summary.txt
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### 覆盖率基线（不设门槛）"
+            echo '```'
+            cat coverage-summary.txt 2>/dev/null || echo "覆盖率采集失败"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            lcov.info
+            coverage-summary.txt
