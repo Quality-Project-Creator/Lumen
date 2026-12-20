@@ -68,6 +68,18 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def normalize_clipboard_output(text: str) -> str:
+    """把剪贴板命令的 stdout 规范成「应用真正放进去的文本」。
+
+    Windows 的 `Get-Clipboard` 即使只读单行文本，也会在 stdout 末尾补 `\\r\\n`；
+    直接拿它和 `"Xlumen"` 比较就会误判成「输入内容不对」。这里统一：
+    CRLF → LF，再去掉末尾换行（行尾空白不动）。
+    单行输入框本来就把换行折成空格，所以去掉尾部换行不会丢信息；
+    这条规则只作用于平台命令的**输出**，不改变应用里的实际内容。
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+
+
 @dataclass
 class Case:
     name: str
@@ -381,8 +393,10 @@ class Harness:
         """读系统剪贴板（该平台没有可用工具时返回 None）。"""
         try:
             if drv.IS_WINDOWS:
+                # `-Raw` 按原样返回整段文本（不带数组分行的额外换行）；
+                # 它仍会在末尾补 CRLF，交给 `normalize_clipboard_output` 统一处理。
                 result = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
+                    ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
                     capture_output=True,
                     text=True,
                     timeout=20,
@@ -411,6 +425,10 @@ class Harness:
                     )
             if result.returncode != 0:
                 return None
+            # Windows 的 `Get-Clipboard` 会在末尾补 CRLF：统一规范化，
+            # 让 `read_field_text()` 可以对单行内容做严格相等比较。
+            if drv.IS_WINDOWS:
+                return normalize_clipboard_output(result.stdout)
             return result.stdout
         except Exception:  # noqa: BLE001 - 读不到就当作「不支持自检」
             return None
@@ -1501,14 +1519,49 @@ def copy_logs(artifacts: Path) -> None:
             shutil.copy2(path, target / path.name)
 
 
+def self_test() -> int:
+    """驱动自测：只跑纯函数，不启动应用、不依赖图形栈（CI 在 E2E 之前先跑这一条）。"""
+    cases = [
+        # Windows `Get-Clipboard` 的典型输出：末尾带 CRLF。
+        ("Xlumen\r\n", "Xlumen"),
+        ("Xlumen\n", "Xlumen"),
+        ("Xlumen", "Xlumen"),
+        ("报告📦\r\n", "报告📦"),
+        # 多行内容保留内部换行，只去掉末尾那一层。
+        ("a\r\nb\r\n", "a\nb"),
+        ("", ""),
+    ]
+    failed = 0
+    for raw, expected in cases:
+        actual = normalize_clipboard_output(raw)
+        ok = actual == expected
+        failed += 0 if ok else 1
+        print(
+            f"[{'PASS' if ok else 'FAIL'}] 剪贴板规范化 {raw!r} → {actual!r}（期望 {expected!r}）",
+            flush=True,
+        )
+    print(f"驱动自测：{len(cases) - failed}/{len(cases)} 通过", flush=True)
+    return 1 if failed else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--exe", required=True, help="release 构建出的 Lumen 可执行文件")
+    parser.add_argument("--exe", default=None, help="release 构建出的 Lumen 可执行文件")
     parser.add_argument("--artifacts", default="artifacts/e2e")
     parser.add_argument("--data", default=None, help="样本目录（默认 artifacts/data）")
     parser.add_argument("--no-video", action="store_true")
     parser.add_argument("--only", default=None, help="只跑匹配的用例（逗号分隔）")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="只跑驱动自带的自测（剪贴板行尾规范化等），不启动应用",
+    )
     args = parser.parse_args()
+
+    if args.self_test:
+        return self_test()
+    if not args.exe:
+        parser.error("--exe 是必填项（除非只跑 --self-test）")
 
     artifacts = Path(args.artifacts).resolve()
     artifacts.mkdir(parents=True, exist_ok=True)

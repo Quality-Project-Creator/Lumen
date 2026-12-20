@@ -61,7 +61,7 @@ Linux GUI E2E（Xvfb + openbox + XTest 真实键鼠，`ffmpeg -f x11grab` 录像
 | Windows（`windows-latest`） | Win32 `SendInput` | `ffmpeg -f gdigrab` | 20 | 合并后由 CI 跑（beta.2 基线 19/19） |
 | macOS（`macos-latest`） | Quartz `CGEventPost` | 抓帧 + ffmpeg 合成 | 20 | 合并后由 CI 跑（beta.2 基线 19/19） |
 
-- 本轮录像 `ffprobe` 可播：h264 / 1600×1000 / 3813 帧 / 254.2 s / 12.7 MB；截图 42 张。
+- 本轮录像 `ffprobe` 可播：h264 / 1600×1000 / 3768 帧 / 251.2 s / 12.2 MB；截图 42 张。
 - 用例集在 beta.2 的 19 个之外新增 `input_component`（输入回读、选区、Ctrl+A/C/V/X、
   Home/End、多字节粘贴、密码不可复制）。
 - 密码链路判据：`header_encrypted_7z` 现在要求应用日志新增「开始用密码打开压缩包」，

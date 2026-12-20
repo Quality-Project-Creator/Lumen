@@ -304,7 +304,7 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 | 密码 | 只显示圆点；`Ctrl+A/C` 不写入剪贴板（哨兵保持不变）；应用日志不含明文 |
 | 密码确认走后台 | 回车确认后应用日志必须新增「开始用密码打开压缩包」（`header_encrypted_7z`；旧同步路径没有这条日志） |
 | 提交/取消/切换 | Enter 提交、Esc 关闭、Tab 切换字段——全部冒泡到根视图处理，输入组件不吞这些键 |
-| 剪贴板回读（驱动侧） | 一律「写哨兵 → 发快捷键 → 每 50 ms 轮询到剪贴板不再是哨兵」，上限 2 s；超时才失败并报出等待时长与最后内容。禁止「发完 Ctrl+C 固定 sleep 再读」——Windows 剪贴板异步写入，第五轮 `input_component` 就是这样被误判成「没有复制」。拒绝复制（密码框、空字段）与剪贴板无工具的平台显式区分：前者按空串处理，后者跳过自检 |
+| 剪贴板回读（驱动侧） | 一律「写哨兵 → 发快捷键 → 每 50 ms 轮询到剪贴板不再是哨兵」，上限 2 s；超时才失败并报出等待时长与最后内容。禁止「发完 Ctrl+C 固定 sleep 再读」——Windows 剪贴板异步写入，第五轮 `input_component` 就是这样被误判成「没有复制」。**行尾规范化**：Windows 的 `Get-Clipboard -Raw` 会在末尾补 CRLF，读回值统一 CRLF → LF 并去掉尾部换行后再比较（单行输入本来就把换行折平），否则严格相等断言会把 `"Xlumen\r\n"` 判成错误。拒绝复制（密码框、空字段）与剪贴板无工具的平台显式区分：前者按空串处理，后者跳过自检。规范化函数由 `python3 tests/e2e/run_e2e.py --self-test` 覆盖（CI 在跑 GUI 之前先执行） |
 
 ## 17. 当前结果与 artifact 结构（v0.1.0-beta.3）
 
@@ -312,7 +312,7 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 
 | 平台 | 用例 | 结果 | 备注 |
 | --- | --- | --- | --- |
-| Linux（Xvfb 1600×1000 + openbox + lavapipe，本地） | 20 | **20 PASS** | `XTestFake*`；`x11grab` 录像 254.2s / 3813 帧（`ffprobe` 可播放）；截图 42 张；双击最大化按已知差异显式跳过 |
+| Linux（Xvfb 1600×1000 + openbox + lavapipe，本地） | 20 | **20 PASS** | `XTestFake*`；`x11grab` 录像 251.2s / 3768 帧（`ffprobe` 可播放）；截图 42 张；双击最大化按已知差异显式跳过 |
 | Windows `windows-latest` | 20 | 待合并后 CI | 复用同一套驱动与判据（`SendInput` 40 B 联合体） |
 | macOS `macos-latest` | 20 | 待合并后 CI | 复用同一套驱动与判据（`CGEventPost` 真实键码） |
 
