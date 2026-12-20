@@ -337,6 +337,10 @@ mod tests {
     }
 
     /// 构造 `count` 个小文件，返回（目录守卫, 路径列表）。
+    ///
+    /// 只被 Linux 的 fd 用例使用；按实际使用范围收窄，避免 Windows/macOS 测试目标
+    /// 把它当死代码（clippy `-D dead-code`）。
+    #[cfg(target_os = "linux")]
     fn small_files(count: usize) -> (tempfile::TempDir, Vec<PathBuf>) {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut paths = Vec::with_capacity(count);
@@ -348,21 +352,33 @@ mod tests {
         (dir, paths)
     }
 
+    /// 只统计指向本用例临时目录的 fd。
+    ///
+    /// 进程里还有其它并行测试打开的文件，数 `/proc/self/fd` 的总量会被干扰；
+    /// 按 `readlink` 的目标路径过滤后，断言才稳定且仍然严格。
     #[cfg(target_os = "linux")]
-    fn fd_count() -> usize {
-        std::fs::read_dir("/proc/self/fd")
-            .map(|entries| entries.count())
-            .unwrap_or(0)
+    fn open_fds_in(dir: &std::path::Path) -> usize {
+        let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+            return 0;
+        };
+        let prefix = dir.to_string_lossy().into_owned();
+        entries
+            .flatten()
+            .filter(|entry| {
+                std::fs::read_link(entry.path())
+                    .map(|target| target.to_string_lossy().starts_with(prefix.as_str()))
+                    .unwrap_or(false)
+            })
+            .count()
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn lazy_reader_keeps_at_most_one_fd_open() {
         // P1 回归：1500 个来源同处一个固实块时，不得同时持有 1500 个 fd。
-        let (_dir, paths) = small_files(64);
-        let before = fd_count();
+        let (dir, paths) = small_files(64);
         let mut readers: Vec<LazyFile> = paths.into_iter().map(LazyFile::new).collect();
-        assert_eq!(fd_count(), before, "构造阶段不应打开任何文件");
+        assert_eq!(open_fds_in(dir.path()), 0, "构造阶段不应打开任何文件");
 
         let mut buffer = [0u8; 256];
         for reader in readers.iter_mut() {
@@ -373,15 +389,15 @@ mod tests {
                     break;
                 }
                 total += read;
+                assert_eq!(
+                    open_fds_in(dir.path()),
+                    1,
+                    "读取期间同一时刻只应有一个来源 fd"
+                );
             }
             assert_eq!(total, 512);
-            assert!(
-                fd_count() <= before + 1,
-                "读完一个文件后应立即关闭句柄：{} > {}",
-                fd_count(),
-                before + 1
-            );
+            assert_eq!(open_fds_in(dir.path()), 0, "读完一个文件后应立即关闭句柄");
         }
-        assert!(fd_count() <= before, "全部读完后 fd 应回到基线");
+        assert_eq!(open_fds_in(dir.path()), 0, "全部读完后不应残留来源 fd");
     }
 }
