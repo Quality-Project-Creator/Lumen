@@ -47,6 +47,11 @@ WAIT_CREATE_SECONDS = 45.0
 WAIT_OPEN_SECONDS = 25.0
 WAIT_HOME_SECONDS = 12.0
 
+# 剪贴板回读的轮询预算：Ctrl+C 之后剪贴板是异步写入的（Windows 上尤其明显，
+# 发完立刻 Get-Clipboard 常读到旧内容），因此必须轮询到「不再是哨兵」为止。
+CLIPBOARD_POLL_INTERVAL = 0.05
+CLIPBOARD_POLL_TIMEOUT = 2.0
+
 POLICY_KEYS = {
     "ask": "alt+1",
     "replace": "alt+2",
@@ -444,25 +449,77 @@ class Harness:
         except Exception:  # noqa: BLE001
             return False
 
-    def read_field_text(self) -> str | None:
-        """全选 + 复制当前输入框，返回读到的文本（做输入自检用）。"""
+    def read_field_text(
+        self,
+        timeout: float = CLIPBOARD_POLL_TIMEOUT,
+        allow_unchanged: bool = False,
+    ) -> str | None:
+        """全选 + 复制当前输入框，轮询等剪贴板变化后返回文本（输入自检用）。
+
+        为什么不能「发完 Ctrl+C 睡 0.15s 再读」：剪贴板是**异步**写入的，Windows 上
+        刚发出的复制往往在 0.15s 后还没落到剪贴板，读回的还是哨兵，于是被误判成
+        「没有复制」——第五轮 `input_component` 的 `Xlumen` 就是这样挂的（实际输入正常）。
+
+        现在的做法：写哨兵 → 发送复制 → 每 `CLIPBOARD_POLL_INTERVAL` 读一次，
+        直到剪贴板不再是哨兵；最多等 `timeout`。
+        - 超时且 `allow_unchanged=True`：按「拒绝复制」处理，返回空串
+          （密码框按设计不写剪贴板、空字段没有可复制内容，都属这一类）；
+        - 超时且 `allow_unchanged=False`：说明复制真的没发生，直接失败，
+          报出已等待时长与最后读到的内容，便于判断是剪贴板慢还是应用没复制。
+        - 平台没有剪贴板工具时返回 `None`（调用方跳过自检）。
+        """
         modifier = "cmd" if drv.IS_MACOS else "ctrl"
         sentinel = f"LUMEN-E2E-CLIP-{time.time_ns()}"
-        for _ in range(2):
-            # 先写哨兵：如果应用没有真的复制（例如密码框禁止复制），
-            # 读回来还是哨兵值，就不会把上一次的剪贴板内容当成输入结果。
-            if not self.set_clipboard(sentinel):
-                return None
-            self.key(f"{modifier}+a")
-            self.key(f"{modifier}+c")
-            self.sleep(0.15)
+        if not self.set_clipboard(sentinel):
+            return None
+        self.key(f"{modifier}+a")
+        self.key(f"{modifier}+c")
+        return self._wait_clipboard_change(sentinel, timeout, allow_unchanged)
+
+    def read_clipboard_after(
+        self,
+        hotkey: str,
+        timeout: float = CLIPBOARD_POLL_TIMEOUT,
+        allow_unchanged: bool = False,
+    ) -> str | None:
+        """先写哨兵，再发一个「把选区放进剪贴板」的快捷键，轮询到剪贴板变化。
+
+        `Ctrl+C` / `Ctrl+X` 之后立刻读剪贴板同样会读到哨兵（异步写入），
+        所以这两个断言也走同一套轮询，不再固定 sleep。
+        """
+        sentinel = f"LUMEN-E2E-CLIP-{time.time_ns()}"
+        if not self.set_clipboard(sentinel):
+            return None
+        self.key(hotkey)
+        return self._wait_clipboard_change(sentinel, timeout, allow_unchanged)
+
+    def _wait_clipboard_change(
+        self,
+        sentinel: str,
+        timeout: float,
+        allow_unchanged: bool,
+    ) -> str | None:
+        """轮询剪贴板，直到它不再是哨兵（判据见 `read_field_text` 的说明）。"""
+        started = time.time()
+        last = sentinel
+        while time.time() - started < timeout:
+            time.sleep(CLIPBOARD_POLL_INTERVAL)
             text = self.clipboard_text()
             if text is None:
                 return None
-            if text == sentinel:
-                return ""
-            return text
-        return None
+            last = text
+            # 有的平台（Windows `Get-Clipboard`）会在结果末尾补换行：
+            # 只对「是否仍是哨兵」做去空白比较，返回给调用方的仍是原文。
+            if text.strip() != sentinel:
+                return text
+        elapsed = time.time() - started
+        if allow_unchanged:
+            self.log(f"复制未改变剪贴板（等待 {elapsed:.2f}s，按「拒绝复制」处理）")
+            return ""
+        raise AssertionError(
+            f"复制没有生效：等待 {elapsed:.2f}s 剪贴板仍为哨兵"
+            f"（最后读到 {last!r}，可能是应用没有复制或平台剪贴板未就绪）"
+        )
 
     def type_checked(self, text: str, description: str, secret: bool = False) -> None:
         """输入文本并立刻核对，错了当场失败（不等 25s 超时）。"""
@@ -829,8 +886,7 @@ def input_component(h: Harness) -> str:
     # 末尾收拢光标后 Shift+Home 选中整段 → 复制。
     h.key("end")
     h.key("shift+home")
-    h.key("ctrl+c")
-    copied = h.clipboard_text()
+    copied = h.read_clipboard_after("ctrl+c")
     assert copied == "XlumenY", f"Ctrl+C 没有复制选区（剪贴板 {copied!r}）"
 
     # 粘贴应替换当前选区，内容保持不变即为正确。
@@ -840,12 +896,10 @@ def input_component(h: Harness) -> str:
 
     # 全选后剪切：字段清空，剪贴板保留原文。
     h.key("ctrl+a")
-    h.key("ctrl+x")
-    h.sleep(0.2)
-    # 先读剪贴板：`read_field_text()` 会写哨兵，晚读就只剩哨兵了。
-    cut_clip = h.clipboard_text()
+    cut_clip = h.read_clipboard_after("ctrl+x")
     assert cut_clip == "XlumenY", f"Ctrl+X 没有把内容放进剪贴板（剪贴板 {cut_clip!r}）"
-    cut_left = h.read_field_text()
+    # 空字段没有可复制内容，应用按设计不写剪贴板：允许剪贴板保持不变。
+    cut_left = h.read_field_text(allow_unchanged=True)
     assert cut_left == "", f"Ctrl+X 没有剪切掉全部内容（读回 {cut_left!r}）"
 
     # 粘回来再贴入中文/emoji：多字节字符走同一条粘贴路径（含 UTF-16 索引换算）。
@@ -870,7 +924,8 @@ def input_component(h: Harness) -> str:
     h.sleep(0.8)
     h.key("tab")
     h.type_checked("secret123", "解压密码", secret=True)
-    leaked = h.read_field_text()
+    # 密码框按设计禁止复制：允许剪贴板一直保持哨兵（超时按「拒绝复制」处理）。
+    leaked = h.read_field_text(allow_unchanged=True)
     assert leaked == "", f"密码框把明文复制到了剪贴板（读回 {leaked!r}）"
     assert "secret123" not in h.read_log_tail(), "密码明文出现在应用日志里"
     h.screenshot("password-masked")
