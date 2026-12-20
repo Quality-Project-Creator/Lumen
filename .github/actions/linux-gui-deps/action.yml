@@ -1,0 +1,31 @@
+name: Linux GUI deps
+description: >
+  安装 GPUI 在 Linux 上需要的构建依赖（X11/Wayland/xkbcommon/Vulkan/ALSA）。
+  `e2e: true` 时再加 Xvfb、XTest、ffmpeg、7z 这些 E2E 运行时依赖。
+  所有 job 都走这一个动作，避免 ci.yml 与 e2e.yml 各维护一份 apt 列表后漂移。
+
+inputs:
+  e2e:
+    description: 是否安装 GUI E2E 运行时依赖
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Linux dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
+          libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+          libvulkan-dev libssl-dev pkg-config
+        if [ "${{ inputs.e2e }}" = "true" ]; then
+          # xvfb/openbox：无头显示；xdotool/x11-utils/xclip：窗口定位与剪贴板；
+          # ffmpeg：录像与 ffprobe 校验；p7zip-full：样本生成与只读 oracle；
+          # mesa-vulkan-drivers：lavapipe 软件 Vulkan（runner 没有 GPU）。
+          sudo apt-get install -y --no-install-recommends \
+            xvfb openbox xdotool x11-utils xclip libxtst6 \
+            mesa-vulkan-drivers ffmpeg p7zip-full python3-venv
+        fi

@@ -1,17 +1,31 @@
 name: e2e
 
-# 真机 GUI E2E：Windows SendInput / Linux Xvfb+XTest / macOS CGEvent。
-# 失败会让 workflow 变红；macOS 若拿不到 TCC 权限会输出 RESTRICTED 报告（不静默跳过）。
-# 设计说明见 docs/e2e.md；脚本在 tests/e2e/。
+# 真机 GUI E2E 的可复用实现：**只有这一份**。
+#
+# - 冒烟集（PR 门禁）：`.github/workflows/e2e-smoke.yml` → suite=smoke（约 9 个核心用例）
+# - 全量集（每日 / 手动 / tag 前）：`.github/workflows/e2e-full.yml` → suite=full（27 个用例）
+#
+# 两个入口共用本文件的矩阵、构建、运行时依赖与 artifact 规范，禁止复制第二份逻辑。
+# 用例选择的唯一真相在 `tests/e2e/run_e2e.py`（带 `smoke` 标签的用例进冒烟集）。
+#
+# 真实系统键鼠：Windows SendInput / Linux Xvfb+XTest / macOS CGEvent；
+# 失败留证据并让 CI 变红；macOS 拿不到 TCC 时输出 RESTRICTED 报告（不静默跳过）。
+# 设计说明见 docs/e2e.md 与 docs/ci.md。
 on:
-  workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main]
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      suite:
+        description: "用例集：smoke（PR 冒烟，8 分钟内出结论）或 full（全量 27 个用例）"
+        required: true
+        type: string
+      retention_days:
+        description: "artifact 保留天数"
+        required: false
+        type: number
+        default: 14
 
 concurrency:
-  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  group: e2e-${{ inputs.suite }}-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -20,13 +34,15 @@ env:
   # 双保险：脚本自己 reconfigure，workflow 再显式指定 UTF-8。
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
+  E2E_SUITE: ${{ inputs.suite }}
 
 jobs:
   gui-e2e:
-    name: gui-e2e (${{ matrix.os }})
+    name: gui-e2e (${{ matrix.os }}, ${{ inputs.suite }})
     runs-on: ${{ matrix.os }}
-    # 27 个用例（v0.2.0 新增 7 个）；单项超时 20–45s，留足构建与录像合成时间。
-    timeout-minutes: 75
+    # full：27 个用例（单项超时 20–45s）；smoke：9 个核心用例。
+    # 超时按用例集区分，PR 上不会因为一个卡死耗掉一小时。
+    timeout-minutes: ${{ inputs.suite == 'smoke' && 20 || 75 }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,18 +58,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: lumen-${{ matrix.os }}
+          # 冒烟与全量共用同一份缓存；只有 main 与 tag 才写回，PR 只读，避免互相覆盖。
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
 
-      # 构建依赖与 ci.yml 保持一致；另外还要 Xvfb/XTest/ffmpeg/7z 这些 E2E 运行时依赖。
+      # 构建依赖与 ci.yml 共用同一个动作（含 Xvfb/XTest/ffmpeg/7z 运行时依赖）。
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libfontconfig1-dev libfreetype6-dev libwayland-dev \
-            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libssl-dev pkg-config \
-            xvfb openbox xdotool x11-utils xclip libxtst6 \
-            mesa-vulkan-drivers ffmpeg p7zip-full python3-venv
+        uses: ./.github/actions/linux-gui-deps
+        with:
+          e2e: "true"
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
@@ -119,6 +132,7 @@ jobs:
           sleep 1
           .venv-e2e/bin/python tests/e2e/run_e2e.py \
             --exe target/release/lumen \
+            --suite "$E2E_SUITE" \
             --artifacts artifacts/e2e
 
       - name: Run GUI E2E (Windows, SendInput)
@@ -126,24 +140,65 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts/e2e | Out-Null
-          python tests/e2e/run_e2e.py --exe target/release/lumen.exe --artifacts artifacts/e2e
+          python tests/e2e/run_e2e.py --exe target/release/lumen.exe --suite "$env:E2E_SUITE" --artifacts artifacts/e2e
 
       - name: Run GUI E2E (macOS, CGEvent)
         if: runner.os == 'macOS'
         run: |
           caffeinate -dimsu .venv-e2e/bin/python tests/e2e/run_e2e.py \
             --exe target/release/lumen \
+            --suite "$E2E_SUITE" \
             --artifacts artifacts/e2e
+
+      # 冒烟集的时间预算：PR 要在 8 分钟内给出结论。
+      # 480s 是执行阶段预算（不含构建，构建由缓存兜底），超过 720s 视为必须修的回归。
+      - name: Check smoke time budget
+        if: always() && inputs.suite == 'smoke'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          report = pathlib.Path("artifacts/e2e/report/e2e-report.json")
+          if not report.exists():
+              print("::warning::没有 E2E 报告，无法核算冒烟集耗时（进程可能未启动）")
+              sys.exit(0)
+          payload = json.loads(report.read_text(encoding="utf-8"))
+          duration = float(payload.get("duration") or 0)
+          passed = payload.get("summary", {}).get("pass", 0)
+          total = len(payload.get("cases") or [])
+          print(f"冒烟集：{passed}/{total} 通过，执行耗时 {duration}s")
+          if duration > 720:
+              sys.exit(f"冒烟集执行耗时 {duration}s 超过硬上限 720s（预算 480s）")
+          if duration > 480:
+              print(f"::warning::冒烟集执行耗时 {duration}s 超过 480s 预算，请检查慢用例")
+          PY
 
       - name: Upload report, video, screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-${{ runner.os }}-${{ github.run_attempt }}
+          name: e2e-${{ inputs.suite }}-${{ runner.os }}-${{ github.run_attempt }}
           # 整目录上传：任一子目录为空时也不会把 screenshots 漏掉。
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ inputs.retention_days }}
           path: artifacts/e2e/
+
+      - name: Write job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### GUI E2E · ${{ inputs.suite }} · $RUNNER_OS"
+            echo ""
+            if [ -f artifacts/e2e/report/e2e-report.md ]; then
+              cat artifacts/e2e/report/e2e-report.md
+            else
+              echo "报告缺失（进程可能未启动），见 artifact 中的日志与截图。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Print report summary
         if: always()

@@ -51,3 +51,17 @@
 - 构建时间超过 20 分钟；
 - 需要 nightly 特性（如 GPUI 新 API）；
 - 引入需要额外系统依赖的 crate（音频、GPU 计算）。
+
+## 更新（2026-12-20，v0.2.0 之后的 CI 分层）
+
+ADR 原文保留作为当时的决策记录；实际实现已按「分层 + 去重 + 阈值」演进，
+完整说明见 [docs/ci.md](../ci.md)：
+
+- 新增 `docs`（`cargo doc -D warnings`）、`msrv`（固定 1.100.0）、`audit`（RUSTSEC）、
+  `coverage`（cargo-llvm-cov 基线，仅 main/tag）、`perf`（7Z 峰值内存 / tar.xz / 1500+10000 条目阈值）；
+- E2E 拆成 `e2e-smoke`（PR，9 个用例）与 `e2e-full`（每日 / 手动 / tag），
+  共用 `.github/workflows/e2e.yml` 这一份可复用实现；
+- `push` 只监听 `main` 与 tag，避免与 `pull_request` 重复跑；缓存改为按平台/用途分隔的
+  `shared-key`，且只有 main/tag 写回；
+- Linux 依赖抽成 `.github/actions/linux-gui-deps` 复合动作，`ci.yml` 与 `e2e.yml` 共用；
+- 超时按 job 实际成本重设（快速门禁 10–15 分钟、重活 45 分钟、E2E 冒烟 20 / 全量 75 分钟）。
