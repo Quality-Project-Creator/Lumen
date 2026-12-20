@@ -16,7 +16,7 @@ Lumen 的 E2E 不是「调用 CLI 检查返回值」，而是**用真实系统�
 | --- | --- | --- | --- | --- |
 | Windows | `windows-latest` | Win32 `SendInput`（`INPUT`/`KEYBDINPUT`，Unicode） | `ffmpeg -f gdigrab` | gdigrab / PyAutoGUI |
 | Linux | `ubuntu-latest` + Xvfb + openbox | X11 `XTestFake*`（`libXtst`） | `ffmpeg -f x11grab` | x11grab / PyAutoGUI |
-| macOS | `macos-latest` | Quartz `CGEventPost`（HID event tap） | `ffmpeg -f avfoundation` | avfoundation / PyAutoGUI |
+| macOS | `macos-latest` | Quartz `CGEventPost`（HID event tap） | `screencapture` 定时抓帧（3 fps 时移）→ `ffmpeg` 合成 | `screencapture` / PyAutoGUI |
 
 说明：
 
@@ -201,11 +201,10 @@ views_sort_select PASS   preview_text_image PASS   conflict_policies PASS
 create_zip PASS   create_7z PASS   create_7z_encrypted PASS   create_zip_aes PASS
 verify_archive_ok PASS   verify_archive_corrupt PASS   create_cancel PASS
 settings_persist PASS   double_click_open_external PASS   exit_to_home PASS
-汇总：PASS 27 / FAIL 0 / SKIP 0 / RESTRICTED 0（413.2s，mp4 412.4s / 6177 帧，截图 56 张）
-```
+汇总：PASS 27 / FAIL 0 / SKIP 0 / RESTRICTED 0（371.6s，mp4 370.9s，h264，`ffprobe` 可播放）
 ```
 
-Windows / macOS 由本工作流在托管 runner 上首次执行；前 3 次运行可能需要根据
+Windows / macOS 由本工作流在托管 runner 上执行（本轮均 27/27）；前 3 次运行可能需要根据
 runner 的实际分辨率/权限调整环境变量（见「已知限制」），这些都由报告里的
 失败原因与截图直接定位。
 
@@ -219,7 +218,7 @@ runner 的实际分辨率/权限调整环境变量（见「已知限制」），
 | macOS 15 个用例超时 | 驱动用「keyCode 0 + Unicode 串」打字，而 GPUI 的 macOS 后端用 `NSEvent.keyCode` + `UCKeyTranslate` 算字符 → 输入全变成 `a`，路径无效 | 驱动改为发送真实键码（ASCII 全表 + Shift），非 ASCII 走系统剪贴板 + ⌘V |
 | macOS 界面一个字都没有（截图纯色块） | `gpui_platform_macos` 默认关闭 `font-kit`，字体发现被编译掉 | `gpui-platform` 显式开启 `font-kit` feature |
 | macOS 键盘事件不稳定 | 只调了 `cx.activate(true)`，窗口没 `makeKeyAndOrderFront` | 建窗时 `window.activate_window()` |
-| macOS 录像 0 字节 | `avfoundation` 在无显示设备的 runner 上抓不到帧 | 改成 `screencapture -x` 定时抓帧（`sips -Z 1280` 缩图）→ 结束后 ffmpeg 合成 mp4；仍失败则用运行期关键截图拼幻灯片，保证 artifact 里有可播放视频 |
+| macOS 录像 0 字节 | `avfoundation` 在无显示设备的 runner 上抓不到帧（已改为默认不用） | 默认用 `screencapture -x` 以 3 fps 时移抓帧（`sips -Z 1280` 缩图）→ 结束后 ffmpeg 合成 mp4；仍失败则用运行期关键截图拼幻灯片，保证 artifact 里有可播放视频 |
 | 整轮 1286s 逼近超时 | 每个失败用例都等满 90s | 收紧到 25–45s，并用「窗口标题 + 应用日志」做状态判据，失败立刻带原因退出 |
 
 ## 9. 第二轮（run 50513616264）的结论与修复
@@ -310,7 +309,8 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 - Linux 的按键名要按 X11 keysym 映射（`enter` → `Return` 等）；否则
   `XStringToKeysym("enter")` 返回 NoSymbol，事件到应用里变成 `nosymbol`，回车失效。
 - macOS 的录像不走 `avfoundation`（无显示设备的 runner 上抓不到帧），而是
-  `screencapture` 抓帧 + ffmpeg 合成；两者都失败时退回「关键截图拼幻灯片」，
+  `screencapture -x` 以 3 fps 时移抓帧 + ffmpeg 合成 mp4（v0.2.0 实测：运行 578.7s
+  对应 244s 时移录像）；两者都失败时退回「关键截图拼幻灯片」，
   并在报告的 `video_notes` 里写明出处。
 - 自动化用键盘优先（Ctrl+O / Ctrl+N / Enter / Tab / Alt+方向），
   只有列表行选择、窗口拖动等必须用鼠标；UI 布局大改时只需更新 `run_e2e.py`
@@ -346,15 +346,17 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 | 提交/取消/切换 | Enter 提交、Esc 关闭、Tab 切换字段——全部冒泡到根视图处理，输入组件不吞这些键 |
 | 剪贴板回读（驱动侧） | 一律「写哨兵 → 发快捷键 → 每 50 ms 轮询到剪贴板不再是哨兵」，上限 2 s；超时才失败并报出等待时长与最后内容。禁止「发完 Ctrl+C 固定 sleep 再读」——Windows 剪贴板异步写入，第五轮 `input_component` 就是这样被误判成「没有复制」。**行尾规范化**：Windows 的 `Get-Clipboard -Raw` 会在末尾补 CRLF，读回值统一 CRLF → LF 并去掉尾部换行后再比较（单行输入本来就把换行折平），否则严格相等断言会把 `"Xlumen\r\n"` 判成错误。拒绝复制（密码框、空字段）与剪贴板无工具的平台显式区分：前者按空串处理，后者跳过自检。规范化函数由 `python3 tests/e2e/run_e2e.py --self-test` 覆盖（CI 在跑 GUI 之前先执行） |
 
-## 17. 当前结果与 artifact 结构（v0.1.0-beta.3）
+## 17. 当前结果与 artifact 结构（v0.2.0）
 
-v0.2.0（可信创建）新增 7 个用例后共 **27** 个用例：
+v0.2.0（可信创建）新增 7 个用例后共 **27** 个用例，三平台本轮实测均为 **27/27**：
 
-| 平台 | 用例 | 结果 | 备注 |
-| --- | --- | --- | --- |
-| Linux（Xvfb 1364×1024 + openbox + lavapipe，本地） | 27 | **27 PASS** | `XTestFake*`；`x11grab` 录像 412.4s / 6177 帧（h264，`ffprobe` 可播放）；截图 56 张；双击最大化按已知差异显式跳过 |
-| Windows `windows-latest` | 27 | 待合并后 CI | 复用同一套驱动与判据（`SendInput` 40 B 联合体） |
-| macOS `macos-latest` | 27 | 待合并后 CI | 复用同一套驱动与判据（`CGEventPost` 真实键码） |
+| 平台 | 用例 | 结果 | 耗时 | 备注 |
+| --- | --- | --- | --- | --- |
+| Linux `ubuntu-latest`（Xvfb + openbox + lavapipe） | 27 | **27 PASS** | 8m10s | `XTestFake*`；`x11grab` 录像；双击最大化按已知差异显式跳过 |
+| Windows `windows-latest` | 27 | **27 PASS** | 8m0s | 复用同一套驱动与判据（`SendInput` 40 B 联合体） |
+| macOS `macos-latest` | 27 | **27 PASS** | 12m5s | `CGEventPost` 真实键码；录像为 `screencapture` 3 fps 时移 |
+
+本地 Linux Xvfb 复跑同样 27/27（单轮约 371s，`x11grab` 录像 370.9s、`ffprobe` 可播放）。
 
 beta.2 发布时的基线是 **Windows 19/19、macOS 19/19、Linux 19/19**，常规 CI 11/11 全绿。
 

@@ -1,13 +1,13 @@
-# Lumen v0.2.0 发布说明（草稿）
+# Lumen v0.2.0 发布说明
 
 | 项目 | 内容 |
 | --- | --- |
-| 版本 | `0.2.0`（分支 `dev/0.2.0` 已实现，待评审合并后打 tag） |
-| 日期 | 待定 |
+| 版本 | `0.2.0`（v0.2.0 发布） |
+| 日期 | 2026-12-20 |
 | 平台 | Windows x64、macOS（通用）、Linux x64 |
 | 主题 | 可信创建：7Z 创建、加密创建、创建自检与手动校验、偏好记忆 |
 | 范围依据 | [docs/plan/v0.2.0-scope.md](plan/v0.2.0-scope.md) |
-| 状态 | 实现与门禁已完成（见下方验收表）；未合并 main、未打 tag |
+| 状态 | v0.2.0 发布 |
 
 ## 一句话目标
 
@@ -127,19 +127,21 @@
 12. **7Z 创建是单线程 LZMA2**：Balanced 档处理 512 MiB 不可压缩数据约需 4 分钟；
     多线程压缩排在后续版本，`perf-smoke` 已按此设置超时与判据。
 
-## 发布验收目标（必须全部满足才可打 tag）
+## 发布验收结果（实测）
 
-| 项目 | 目标 |
-| --- | --- |
-| 单元/集成测试 | 319 passed / 0 failed（新增 73 条创建/加密/校验/设置用例；1 条 512 MiB 性能冒烟默认忽略、由 CI `perf-smoke` 执行） |
-| 三平台 GUI E2E | 本地 Linux Xvfb 27/27 PASS（20 个存量 + 7 个新增）；三平台 CI 结果见 PR |
-| 格式/格式校验 | `cargo fmt --all -- --check` |
-| 静态检查 | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| 测试 | `cargo test --workspace --all-targets --locked` |
-| 发布构建 | `cargo build --workspace --release --locked` |
-| 依赖门禁 | `cargo deny --all-features --locked check`（advisories / bans / licenses / sources 全绿） |
-| Windows 交叉检查 | `cargo check --workspace --target x86_64-pc-windows-msvc --locked` |
-| 产物 | 三平台包可解包、可启动；`SHA256SUMS` 三行校验一致 |
+| 项目 | 目标 | 实测 |
+| --- | --- | --- |
+| 单元/集成测试 | 全绿 | **319 passed / 0 failed**（新增 73 条创建/加密/校验/设置用例；1 条 512 MiB 性能冒烟默认忽略、由 CI `perf-smoke` 执行） |
+| 三平台 GUI E2E | 27/27 | **Windows 27/27（8m0s）、Linux 27/27（8m10s）、macOS 27/27（12m5s）**；本地 Linux Xvfb 复跑 27/27 |
+| 常规 CI | 全绿 | **12/12** |
+| 性能冒烟 | 峰值 RSS ≤ 384 MiB | **512 MiB 7Z 峰值 ≈187 MiB** |
+| 格式/格式校验 | `cargo fmt --all -- --check` | 通过 |
+| 静态检查 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 通过 |
+| 测试 | `cargo test --workspace --all-targets --locked` | 通过 |
+| 发布构建 | `cargo build --workspace --release --locked` | 通过 |
+| 依赖门禁 | `cargo deny --all-features --locked check` | advisories / bans / licenses / sources 全绿 |
+| Windows 交叉检查 | `cargo check --workspace --target x86_64-pc-windows-msvc --locked` | 通过 |
+| 产物 | 三平台包可解包、可启动；`SHA256SUMS` 三行校验一致 | 三平台产物 + 合并的 `SHA256SUMS.txt`，校验和逐行核对 |
 
 > 所有命令都带 `--locked`；依赖或 `Cargo.lock` 有任何变动都必须重新跑全部门禁。
 > E2E 的详细用例、判据与 artifact 结构见 [docs/e2e.md](e2e.md) 与范围文档。
