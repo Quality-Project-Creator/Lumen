@@ -1355,15 +1355,25 @@ def fill_create_form(h: Harness, name: str, source: Path, destination: Path) -> 
     h.type_checked(str(destination), "保存位置")
 
 
-def verify_7z_with_cli(h: Harness, target: Path, source: Path, password: str | None = None) -> int:
-    """用系统 7z 做 oracle：`t` 校验 CRC、`x` 解出后逐条目比对名称/大小/SHA256。"""
+def verify_7z_with_cli(
+    h: Harness, target: Path, source: Path, password: str | None = None
+) -> Path:
+    """用系统 7z 做 oracle：`t` 校验 CRC、`x` 解出后逐条目比对名称/大小/SHA256。
+
+    返回解压后的基目录（即源目录在解压结果里的根），供调用方补结构断言。
+    """
     sevenzip = h.manifest.get("sevenzip") or "7z"
-    args = [sevenzip, "t", "-y"]
+    args = [sevenzip, "t", "-y", "-sccUTF-8"]
     if password:
         args.append(f"-p{password}")
     args.append(str(target))
     result = subprocess.run(
-        args, capture_output=True, text=True, timeout=180, env=oracle_env()
+        args,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=180,
+        env=oracle_env(),
     )
     if result.returncode != 0:
         raise AssertionError(f"7z t 失败（{result.returncode}）：{result.stdout[-400:]}{result.stderr[-400:]}")
@@ -1371,12 +1381,17 @@ def verify_7z_with_cli(h: Harness, target: Path, source: Path, password: str | N
     extract_dir = h.out_root / f"7z-oracle-{target.stem}"
     shutil.rmtree(extract_dir, ignore_errors=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
-    args = [sevenzip, "x", "-y", f"-o{extract_dir}"]
+    args = [sevenzip, "x", "-y", "-sccUTF-8", f"-o{extract_dir}"]
     if password:
         args.append(f"-p{password}")
     args.append(str(target))
     result = subprocess.run(
-        args, capture_output=True, text=True, timeout=180, env=oracle_env()
+        args,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=180,
+        env=oracle_env(),
     )
     if result.returncode != 0:
         raise AssertionError(f"7z x 失败（{result.returncode}）：{result.stdout[-400:]}")
@@ -1413,17 +1428,24 @@ def verify_7z_with_cli(h: Harness, target: Path, source: Path, password: str | N
     if not (base / "empty.txt").exists() or (base / "empty.txt").stat().st_size != 0:
         problems.append("empty.txt 不是 0 B")
     assert not problems, "；".join(problems[:8])
-    return len(actual)
+    return base
 
 
 def sevenzip_listing(h: Harness, target: Path, password: str | None = None) -> str:
     sevenzip = h.manifest.get("sevenzip") or "7z"
-    args = [sevenzip, "l", "-slt"]
+    # Windows 上 7z.exe 的重定向输出默认走 OEM 代码页（runner 是 CP437），
+    # 非 ASCII 名称（如「空目录」）会变成 `?`；强制 UTF-8 并按 UTF-8 解码。
+    args = [sevenzip, "l", "-slt", "-sccUTF-8"]
     if password:
         args.append(f"-p{password}")
     args.append(str(target))
     result = subprocess.run(
-        args, capture_output=True, text=True, timeout=120, env=oracle_env()
+        args,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        env=oracle_env(),
     )
     if result.returncode != 0:
         raise AssertionError(f"7z l 失败（{result.returncode}）：{result.stdout[-400:]}")
@@ -1534,12 +1556,16 @@ def create_7z(h: Harness) -> str:
     h.wait_log("创建后自检通过", seen_verify, 8.0, "创建后自检没有执行/没有通过")
     h.screenshot("created-7z")
 
-    files = verify_7z_with_cli(h, target, source)
+    base = verify_7z_with_cli(h, target, source)
+    # 结构断言直接看解压结果，不依赖控制台文本的代码页：
+    # 空目录与深层目录必须真实存在（7Z 把目录作为独立条目保存）。
+    assert (base / "空目录").is_dir(), f"缺少空目录条目：{sorted(p.name for p in base.iterdir())}"
+    assert (base / "sub" / "更深").is_dir(), "缺少深层目录条目 sub/更深"
+    files = sum(1 for path in base.rglob("*") if path.is_file())
     listing = sevenzip_listing(h, target)
+    # 只保留 ASCII 判据（控制台文本不再用于中文名称断言）。
     if "Method = LZMA2" not in listing:
         raise AssertionError(f"7z 列表里没有 LZMA2：{listing[:600]}")
-    if "空目录" not in listing:
-        raise AssertionError("7z 列表里缺少空目录条目")
     # 时间戳：源文件是刚刚生成的，7z 的 Modified 不应是 1980/1970。
     years = {
         int(line.split("=", 1)[1].strip()[:4])
@@ -1548,7 +1574,7 @@ def create_7z(h: Harness) -> str:
     }
     if not years or min(years) < 2020:
         raise AssertionError(f"时间戳异常：{sorted(years)}")
-    return f"7z 条目 {files} 个，LZMA2，空目录/0 B/时间戳均正确"
+    return f"7z 条目 {files} 个，LZMA2，空目录/深层目录/0 B/时间戳均正确"
 
 
 @case("create_7z_encrypted", "新建 7Z AES-256：密码二次确认、头部加密（报告 §4.2）", ["create", "security"])
@@ -1587,9 +1613,10 @@ def create_7z_encrypted(h: Harness) -> str:
     h.wait_log("创建压缩包完成", seen_done, 10.0, "加密 7Z 没有完成")
 
     listing_plain = subprocess.run(
-        [h.manifest.get("sevenzip") or "7z", "l", str(target)],
+        [h.manifest.get("sevenzip") or "7z", "l", "-sccUTF-8", str(target)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=60,
         env=oracle_env(),
     )
@@ -1598,7 +1625,9 @@ def create_7z_encrypted(h: Harness) -> str:
     listing = sevenzip_listing(h, target, PASSWORD)
     if "Method = LZMA2" not in listing or "AES" not in listing:
         raise AssertionError(f"7z 列表应同时出现 LZMA2 与 AES：{listing[:600]}")
-    files = verify_7z_with_cli(h, target, source, PASSWORD)
+    base = verify_7z_with_cli(h, target, source, PASSWORD)
+    assert (base / "空目录").is_dir(), "加密 7Z 里缺少空目录条目"
+    files = sum(1 for path in base.rglob("*") if path.is_file())
     h.screenshot("created-7z-encrypted")
 
     tail = h.read_log_since_launch()
@@ -1634,9 +1663,10 @@ def create_zip_aes(h: Harness) -> str:
     # 第三方（7z）能用密码校验通过 —— 证明加密格式是标准 AES ZIP。
     sevenzip = h.manifest.get("sevenzip") or "7z"
     result = subprocess.run(
-        [sevenzip, "t", "-y", f"-p{PASSWORD}", str(target)],
+        [sevenzip, "t", "-y", "-sccUTF-8", f"-p{PASSWORD}", str(target)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
         env=oracle_env(),
     )
