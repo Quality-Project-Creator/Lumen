@@ -216,13 +216,18 @@ E2E 设计见 [`docs/e2e.md`](e2e.md)。
   - 实现 GPUI `EntityInputHandler` 并通过 `ElementInputHandler` 注册输入目标，
     平台 IME 组字结果走 `replace_text_in_range` 写入当前字段，候选窗位置由
     `bounds_for_range` 提供。
-- **已知差距**：未单独绘制 IME 组字下划线（marked range 直接提交）；每次按键仍会让
-  根视图重新渲染（状态集中在一个 Entity），没有拆成独立输入框 Entity 做局部重绘。
-  这两点在 `docs/e2e.md` 的「已知限制」中记录。IME 是否弹候选窗还取决于平台
-  输入法与窗口系统，无法在 Linux 无头环境完全验证。
-- **验证**：新增 `text_editing_supports_cursor_select_all_and_delete`、
-  `char_to_byte_handles_multibyte_text`、`sheets_expose_primary_field_and_tab_order`；
-  E2E 的密码、创建、打开等流程全部通过真实键盘输入（含 Ctrl+A 替换）。
+- **后续（输入层重构）**：上面这套自绘实现已整体删除，替换为 `crates/lumen-ui/src/input.rs`
+  里的唯一输入实体 `TextInput`（实现官方 `EntityInputHandler` + `ElementInputHandler`，
+  选区底色与 IME 组字下划线交给 `StyledText` 的 `with_highlights`，光标与水平滚动由
+  `shape_line` 的真实字形宽度计算，密码字段拒绝复制）。gpui 0.3.0 没有上层输入组件，
+  社区 `gpui-component` 要求 `gpui >= 0.3.10`，与本仓库锁定的版本不兼容，因此这里按官方
+  协议实现，不再在 `root.rs` 里手写光标/命中/滚动逻辑。
+  已知差距：Linux 无头环境无法注入 IME 协议，组字路径由单测
+  （`input.rs::tests`，含 UTF-16 与 emoji/CJK 映射）覆盖，应用日志记为「IME 组字」。
+- **验证**：`input.rs::tests` 覆盖光标移动/选区替换/全选删除/Home-End/按词删除/
+  UTF-16 映射/换行折平；`state` 侧保留 `set_field_text`、`next_field` 与面板字段顺序的
+  单测；E2E 新增 `input_component` 用例（选区、Ctrl+A/C/V/X、Home/End、中文/emoji、
+  密码不可复制），密码/创建/打开等原有流程继续用真实键盘输入。
 
 ### §5.7 增加 150–300ms 非线性缓动
 

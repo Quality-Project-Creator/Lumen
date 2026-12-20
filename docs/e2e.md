@@ -32,6 +32,7 @@ Lumen 的 E2E 不是「调用 CLI 检查返回值」，而是**用真实系统�
 | 用例 | 覆盖点 |
 | --- | --- |
 | `window_controls` | 默认窗口在工作区内、拖动标题栏、双击最大化、右边缘缩放 |
+| `input_component` | 输入组件（`crates/lumen-ui/src/input.rs`）：Home/End 定位、Shift 选区、Ctrl+A/C/V/X、中文与 emoji 粘贴、密码框禁止复制 |
 | `extract_zip` | 打开 ZIP、列表视图、全量解压 |
 | `extract_7z` | 7Z 打开与解压 |
 | `extract_tar_family` | TAR / TAR.GZ / TAR.BZ2 / TAR.XZ |
@@ -161,13 +162,13 @@ Linux/macOS 可先设为非阻断（macOS 受 TCC 限制），稳定后再全部
 Linux（Xvfb 1600×1000 + openbox + lavapipe，`cargo build --release`）：
 
 ```
-window_controls PASS   extract_zip PASS   extract_7z PASS   extract_tar_family PASS
-extract_streams PASS   empty_and_dirs PASS   corrupt_and_unsupported PASS
-encrypted_zip PASS   header_encrypted_7z PASS   zipslip PASS   many1500 PASS
-nested_archive PASS   nested_dirs PASS   views_sort_select PASS
-preview_text_image PASS   conflict_policies PASS   create_zip PASS
-double_click_open_external PASS   exit_to_home PASS
-汇总：PASS 19 / FAIL 0 / SKIP 0 / RESTRICTED 0（含 mp4 录像与逐用例截图）
+window_controls PASS   input_component PASS   extract_zip PASS   extract_7z PASS
+extract_tar_family PASS   extract_streams PASS   empty_and_dirs PASS
+corrupt_and_unsupported PASS   encrypted_zip PASS   header_encrypted_7z PASS
+zipslip PASS   many1500 PASS   nested_archive PASS   nested_dirs PASS
+views_sort_select PASS   preview_text_image PASS   conflict_policies PASS
+create_zip PASS   double_click_open_external PASS   exit_to_home PASS
+汇总：PASS 20 / FAIL 0 / SKIP 0 / RESTRICTED 0（含 256.8s mp4 录像与逐用例截图）
 ```
 
 Windows / macOS 由本工作流在托管 runner 上首次执行；前 3 次运行可能需要根据
@@ -280,17 +281,41 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 - 自动化用键盘优先（Ctrl+O / Ctrl+N / Enter / Tab / Alt+方向），
   只有列表行选择、窗口拖动等必须用鼠标；UI 布局大改时只需更新 `run_e2e.py`
   顶部的尺寸常量（标题栏 52 / 面包屑 40 / 表头 28 / 行高 32）。
+- **IME 组字无法注入**：三平台驱动都只发真实键鼠（XTest / SendInput / CGEvent），
+  没有输入法协议通道，所以「候选窗 + preedit 下划线」这一段不能靠 E2E 触发。
+  输入组件把组字结果落在 `input.rs` 的 `replace_and_mark_text_in_range`（应用日志
+  「IME 组字」），由单测覆盖 UTF-16 范围、emoji/CJK 映射与 marked range 清除；
+  `input_component` 用例覆盖与之同源的粘贴路径（含中文、emoji）与选区/剪贴板语义。
+  真实输入法的候选窗仍需人工在桌面环境验证。
 
-## 16. 当前结果与 artifact 结构（v0.1.0-beta.2）
+## 16. 输入组件的 E2E 判据（v0.1.0-beta.2 后重构）
 
-三平台最近一轮 GUI E2E：**Windows 19/19、macOS 19/19、Linux 19/19**，
-录像（`ffprobe` 可播放）与截图均随 artifact 上传，常规 CI 11/11 全绿。
+输入层已从 `root.rs` 的自绘光标/命中/水平滚动整体换成唯一输入实体
+`crates/lumen-ui/src/input.rs::TextInput`（实现 GPUI `EntityInputHandler`，
+`StyledText` 画选区与组字下划线，`shape_line` 算光标与滚动）。判据随之更新：
+
+| 行为 | 判据 |
+| --- | --- |
+| 输入组件已装配 | 启动日志每个字段一条 `输入组件就绪 input="…"`（`input_component` 断言本次启动 ≥ 8 条） |
+| 输入与光标定位 | 输入后 `read_field_text()`（Ctrl+A + Ctrl+C + 剪贴板回读）逐字符比对；`Home`/`End` 后再输入必须落在开头/末尾 |
+| 选区 | `End` → `Shift+Home` → `Ctrl+C`，剪贴板必须等于整段文本 |
+| 粘贴 | 粘贴内容替换当前选区（读回值不重复、不吞字符） |
+| 剪切 | `Ctrl+X` 后字段为空，剪贴板保留原文（先读剪贴板，再读字段，避免哨兵覆盖） |
+| 密码 | 只显示圆点；`Ctrl+A/C` 不写入剪贴板（哨兵保持不变）；应用日志不含明文 |
+| 密码确认走后台 | 回车确认后应用日志必须新增「开始用密码打开压缩包」（`header_encrypted_7z`；旧同步路径没有这条日志） |
+| 提交/取消/切换 | Enter 提交、Esc 关闭、Tab 切换字段——全部冒泡到根视图处理，输入组件不吞这些键 |
+
+## 17. 当前结果与 artifact 结构（v0.1.0-beta.3）
+
+输入层重构 + 安全审计 4 个 P2 修复后（共 **20** 个用例）：
 
 | 平台 | 用例 | 结果 | 备注 |
 | --- | --- | --- | --- |
-| Windows `windows-latest` | 19 | 19 PASS | `SendInput` 40 B 联合体；`gdigrab` 录像；`window_controls` 4 项全通过 |
-| macOS `macos-latest` | 19 | 19 PASS | `CGEventPost` 真实键码；`screencapture` 抓帧合成录像 |
-| Linux `ubuntu-latest`（Xvfb + openbox） | 19 | 19 PASS | `XTestFake*`；`x11grab` 录像；双击最大化按已知差异显式跳过 |
+| Linux（Xvfb 1600×1000 + openbox + lavapipe，本地） | 20 | **20 PASS** | `XTestFake*`；`x11grab` 录像 254.2s / 3813 帧（`ffprobe` 可播放）；截图 42 张；双击最大化按已知差异显式跳过 |
+| Windows `windows-latest` | 20 | 待合并后 CI | 复用同一套驱动与判据（`SendInput` 40 B 联合体） |
+| macOS `macos-latest` | 20 | 待合并后 CI | 复用同一套驱动与判据（`CGEventPost` 真实键码） |
+
+beta.2 发布时的基线是 **Windows 19/19、macOS 19/19、Linux 19/19**，常规 CI 11/11 全绿。
 
 每个平台的 artifact 是**整个 `artifacts/e2e/` 目录**（`if-no-files-found: ignore`，
 任一子目录为空也不会漏掉其它目录）：

@@ -1,15 +1,28 @@
 # Lumen
 
+<p align="center">
+  <img src="docs/brand/svg/lumen-lockup-horizontal.svg" alt="Lumen" width="260">
+</p>
+
 免费、干净、三平台一致的压缩包工作台：打开就能看，选中就能拿，拖出去就能用。
 
 - 平台：Windows / macOS / Linux
 - 技术栈：Rust + GPUI
 - 原则：不重复造轮子（压缩/解压复用成熟 crate）、本地优先、安全默认、完全免费
 
-> 当前状态：**v0.1.0-beta.2**（未打 tag）。MVP 闭环为「打开 → 浏览 → 解压 → 创建 ZIP」，
+> 当前状态：**v0.1.0-beta.3**（未打 tag）。MVP 闭环为「打开 → 浏览 → 解压 → 创建 ZIP」，
 > 界面按《Lumen 产品原型规格 v0.1》的布局与令牌搭建；RAR、Mini 窗口、7Z 创建、加密创建、分卷按版本排期。
-> 本版修完 Win11 真机报告全部条目，并把三平台 GUI E2E 接进 CI（Windows / macOS / Linux 各 19/19）。
-> 变更记录见 [CHANGELOG.md](CHANGELOG.md)，本版发布说明见 [docs/release-notes-v0.1.0-beta.2.md](docs/release-notes-v0.1.0-beta.2.md)。
+> 本版把文本输入层换成官方协议的单一实现，并修完 v0.1.0-beta.3 安全门禁审计的 4 个 P2；
+> GUI E2E 用例增至 20 个（Linux 本地 20/20）。
+> 变更记录见 [CHANGELOG.md](CHANGELOG.md)，本版发布说明见 [docs/release-notes-v0.1.0-beta.3.md](docs/release-notes-v0.1.0-beta.3.md)。
+
+## 界面
+
+![Lumen 打开 basic.zip（GitHub Actions macOS runner 上跑 E2E 时的实拍截图）](docs/images/ci-e2e-macos.png)
+
+上图是 **GitHub Actions 的 macOS runner 上跑 GUI E2E 时截的真实画面**：用 Quartz 真实键鼠
+打开 `basic.zip` 后切到列表视图，左侧是包内条目（含空目录、0 B 文件、emoji 与中文名），
+右侧检查器显示格式、大小、解压后总量、项目数与加密状态。
 
 ## 快速开始
 
@@ -47,6 +60,7 @@ cargo run -p lumen                # 空窗口
 | 解压面板切换策略有 1px 级重排（QA-023） | 纯观感 | v0.1.1 |
 | `.tar.xz` 打开需一次有界物化 | 大包需要等量系统临时磁盘空间 | v0.1.1 流式免落盘 |
 | RAR / ISO 未支持 | 格式覆盖少两类 | RAR 见 ADR-0003，ISO 排 v0.2 |
+| 输入框单字段上限 4096 字符（LS-B3-03） | 粘贴更长内容会被截断到 4096，不提示 | 观察反馈 |
 | 设置页、系统右键、文件关联、深色模式、多语言 | 规格中标注 v0.2+ | 按路线图 |
 | 未签名、无安装器 | macOS 需在隐私与安全性里放行 | v0.1.1 |
 
@@ -59,8 +73,12 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --all-targets --locked
 cargo build --workspace --release --locked
-cargo deny --all-features check     # 需要 cargo-deny 0.22.3
+cargo deny --all-features --locked check          # 需要 cargo-deny 0.22.3
+cargo check --workspace --target x86_64-pc-windows-msvc --locked   # Windows 交叉编译检查
 ```
+
+GUI E2E 见 [docs/e2e.md](docs/e2e.md)：三平台真机键鼠（Windows `SendInput` / macOS `Quartz` /
+Linux Xvfb + `XTest`），当前 20 个用例，Linux 本地 20/20。
 
 ## 仓库结构
 
@@ -72,6 +90,8 @@ crates/lumen-ui         GPUI 视图、设计令牌、窗口状态
 crates/lumen-app        二进制入口 `lumen`
 docs/architecture.md    架构设计（分层、GPUI、跨平台、选型、错误、测试、CI）
 docs/adr/               技术决策记录
+docs/brand/             品牌资产（SVG / PNG / ICO / ICNS、brand.md、preview.html）
+docs/images/            文档配图（CI 实拍截图）
 ```
 
 ## 文档
@@ -79,8 +99,10 @@ docs/adr/               技术决策记录
 - [架构设计](docs/architecture.md)
 - [技术决策记录](docs/adr/README.md)
 - [更新日志](CHANGELOG.md)
+- [v0.1.0-beta.3 发布说明](docs/release-notes-v0.1.0-beta.3.md)
 - [v0.1.0-beta.2 发布说明](docs/release-notes-v0.1.0-beta.2.md)
 - [v0.1.0-beta 发布说明](docs/release-notes-v0.1.0-beta.md)
+- [品牌资产说明](docs/brand/brand.md)
 - [GUI E2E（三平台）](docs/e2e.md)
 - [Win11 真机报告修复对照](docs/win11-report-fixes.md)
 - [开发规范](CONTRIBUTING.md)

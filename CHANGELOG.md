@@ -3,6 +3,49 @@
 本文件记录 Lumen 的版本变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.0-beta.3] - 2026-12-20
+
+输入层重构 + v0.1.0-beta.3 安全门禁审计的 4 个 P2 修复；本版**不新增功能**。
+单测 246 通过，Linux GUI E2E 20/20（新增 `input_component`）。
+
+### 变更：文本输入层重构
+
+- 输入框改用仓库内**唯一**的输入实体 `crates/lumen-ui/src/input.rs::TextInput`：实现 GPUI 官方
+  `EntityInputHandler` 协议，文字/选区底色/IME 组字下划线交给 `StyledText` 绘制，光标位置由
+  `shape_line` 的真实字形推进量计算。删掉了原先散落在 `root.rs` 的自绘光标、命中测试与
+  水平滚动估算，不再有双实现。
+- 打开路径、创建名称/位置/内容、密码、解压密码、预览密码共 8 个字段统一走该组件，保持密码圆点与
+  禁止复制、IME 组字、选区与 Ctrl/Cmd+A/C/V/X、Home/End/左右、水平滚动、焦点切换、Enter 提交、
+  Esc 取消、禁用态与设计令牌配色。
+- E2E 新增 `input_component` 用例：输入回读、选区、粘贴、多字节与密码不可复制。
+- 品牌资产并入 `docs/brand/`（SVG / PNG 双底 / ICO / ICNS / `brand.md` / `preview.html`），
+  README 顶部使用横版 lockup，并嵌入 GitHub Actions macOS runner 的 E2E 实拍截图。
+  **本版不接应用图标**，二进制图标仍由构建流程决定。
+
+### 修复：安全门禁审计（4 个 P2）
+
+- **LS-B3-01 密码确认曾在 UI 线程同步打开压缩包**：改为与其他入口一致的
+  `cx.spawn` + `background_executor` 链路，解析结果由 `AppState::apply_password_result` 收尾；
+  同时补「开始用密码打开压缩包」日志（E2E 以此为判据）。
+- **LS-B3-02 密码明文驻留在输入组件与事件副本**：`TextInputEvent::Changed` 不再携带文本
+  （订阅方直接读实体）；`TextInput` 增加 `seal_secret` / `unseal_secret`，在**失焦、面板关闭、
+  提交、整体替换、析构**五个时机抹掉组件内的明文（封存后只按表单长度画圆点，重新聚焦再回灌）。
+  表单侧副本（提交必需）继续由 `PasswordForm::Drop` / `mem::take` 清零。
+- **LS-B3-03 输入框无长度上限**：统一 4096 字符上限（`MAX_INPUT_CHARS`），
+  `insert` / `replace_utf16` / `set_text` 一律按字符截断，粘贴超长内容不再引发逐键 O(n) 卡顿。
+- **LS-B3-04 Windows 后台拖拽线程持有裸 `HWND`**：`run_drag` 每轮先 `IsWindow` 校验，
+  `active_window()` 改为真正取 `GetForegroundWindow` 并校验 `IsWindow` + 本进程 PID，
+  失败才退回枚举；`DRAGGING` 标志改由 RAII 守卫复位（线程 panic 也不会永久卡死拖拽）。
+
+### 变更（发布流程）
+
+- 版本号 `0.1.0-beta.2` → `0.1.0-beta.3`（`Cargo.toml` + `Cargo.lock` 同步，`--locked` 可用）。
+- 门禁命令统一带 `--locked`（含 `cargo deny`），README 的校验命令同步更新。
+
+### 已知限制
+
+见 [docs/release-notes-v0.1.0-beta.3.md](docs/release-notes-v0.1.0-beta.3.md#已知限制)。
+
 ## [0.1.0-beta.2] - 2026-12-20
 
 Windows 真机报告（Win11）逐条修复 + 三平台 GUI E2E 进 CI 后发现并修掉的真实缺陷。

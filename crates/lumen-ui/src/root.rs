@@ -12,9 +12,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, AnimationExt, Bounds, Context, Div, ElementInputHandler,
-    EntityInputHandler, ExternalPaths, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, Pixels,
-    Render, UTF16Selection, Window,
+    div, px, uniform_list, AnimationExt, Context, Div, Entity, ExternalPaths, FocusHandle,
+    IntoElement, KeyBinding, KeyDownEvent, Render, Subscription, Window,
 };
 use lumen_archive::{create_zip, extract_archive, Archive, OpenOptions};
 use lumen_core::{
@@ -24,6 +23,7 @@ use lumen_core::{
 use lumen_platform::{env, shell, shortcuts, window as platform_window};
 
 use crate::components::{self, Icon};
+use crate::input::{TextInput, TextInputEvent};
 use crate::state::{
     self, AppState, CreateForm, Field, JobOutcome, JobShared, Notice, NoticeKind, OpenForm,
     PasswordForm, Sheet, PREVIEW_LIMIT,
@@ -68,6 +68,33 @@ const IMAGE_PREVIEW_LIMIT: usize = 32 * 1024 * 1024;
 /// 应用内打开内层压缩包时允许物化的最大字节数（512 MiB）。
 const NESTED_ARCHIVE_LIMIT: usize = 512 * 1024 * 1024;
 
+/// 面板里的 8 个输入框，全部是同一个 [`TextInput`] 组件的实例。
+struct Inputs {
+    create_name: Entity<TextInput>,
+    create_sources: Entity<TextInput>,
+    create_dir: Entity<TextInput>,
+    extract_dir: Entity<TextInput>,
+    extract_password: Entity<TextInput>,
+    open: Entity<TextInput>,
+    password_prompt: Entity<TextInput>,
+    preview_password: Entity<TextInput>,
+}
+
+impl Inputs {
+    fn get(&self, field: Field) -> &Entity<TextInput> {
+        match field {
+            Field::CreateName => &self.create_name,
+            Field::CreateSources => &self.create_sources,
+            Field::CreateDirectory => &self.create_dir,
+            Field::ExtractDestination => &self.extract_dir,
+            Field::ExtractPassword => &self.extract_password,
+            Field::OpenLocation => &self.open,
+            Field::PasswordPrompt => &self.password_prompt,
+            Field::PreviewPassword => &self.preview_password,
+        }
+    }
+}
+
 /// 主窗口视图。
 pub struct LumenApp {
     state: AppState,
@@ -75,6 +102,7 @@ pub struct LumenApp {
     root_focus: FocusHandle,
     /// 图片预览的解码源缓存：`(条目路径 + 字节数, 图像)`，避免每帧重复构造。
     preview_image: Option<(String, Arc<gpui::Image>)>,
+    inputs: Inputs,
     create_name_focus: FocusHandle,
     create_sources_focus: FocusHandle,
     create_dir_focus: FocusHandle,
@@ -83,6 +111,8 @@ pub struct LumenApp {
     open_focus: FocusHandle,
     password_prompt_focus: FocusHandle,
     preview_password_focus: FocusHandle,
+    /// 输入组件 → 表单的回写订阅，必须持有，否则会被立刻取消（不做其它访问）。
+    _input_subscriptions: Vec<Subscription>,
     /// 上一次同步给窗口系统的标题，避免每帧重复设置。
     window_title: String,
 }
@@ -91,18 +121,127 @@ impl LumenApp {
     /// `initial` 来自命令行参数或文件关联（`lumen <压缩包>`）。
     pub fn new(initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         cx.bind_keys(key_bindings());
+        let create_name_focus = cx.focus_handle();
+        let create_sources_focus = cx.focus_handle();
+        let create_dir_focus = cx.focus_handle();
+        let extract_dir_focus = cx.focus_handle();
+        let extract_password_focus = cx.focus_handle();
+        let open_focus = cx.focus_handle();
+        let password_prompt_focus = cx.focus_handle();
+        let preview_password_focus = cx.focus_handle();
+
+        let create_name = cx.new(|cx| {
+            TextInput::new(
+                "create-name",
+                create_name_focus.clone(),
+                "照片集",
+                false,
+                cx,
+            )
+        });
+        let create_sources = cx.new(|cx| {
+            TextInput::new(
+                "create-sources",
+                create_sources_focus.clone(),
+                "拖入文件/文件夹，或粘贴路径",
+                false,
+                cx,
+            )
+        });
+        let create_dir =
+            cx.new(|cx| TextInput::new("create-dir", create_dir_focus.clone(), "下载", false, cx));
+        let extract_dir = cx.new(|cx| {
+            TextInput::new(
+                "extract-dir",
+                extract_dir_focus.clone(),
+                "目标文件夹",
+                false,
+                cx,
+            )
+        });
+        let extract_password = cx.new(|cx| {
+            TextInput::new(
+                "extract-password",
+                extract_password_focus.clone(),
+                "此压缩包已加密，请输入密码",
+                true,
+                cx,
+            )
+        });
+        let open = cx.new(|cx| {
+            TextInput::new(
+                "open-path",
+                open_focus.clone(),
+                "输入文件夹或压缩包路径",
+                false,
+                cx,
+            )
+        });
+        let password_prompt = cx.new(|cx| {
+            TextInput::new(
+                "password-input",
+                password_prompt_focus.clone(),
+                "密码",
+                true,
+                cx,
+            )
+        });
+        let preview_password = cx.new(|cx| {
+            TextInput::new(
+                "preview-password",
+                preview_password_focus.clone(),
+                "输入密码后预览",
+                true,
+                cx,
+            )
+        });
+
+        // 输入组件是文本框的唯一真相：内容一变就回写表单，别处读到的就是最新值。
+        // 事件不带文本（密码明文不经事件副本扩散，LS-B3-02），这里直接读实体。
+        let mut input_subscriptions = Vec::new();
+        for (field, entity) in [
+            (Field::CreateName, &create_name),
+            (Field::CreateSources, &create_sources),
+            (Field::CreateDirectory, &create_dir),
+            (Field::ExtractDestination, &extract_dir),
+            (Field::ExtractPassword, &extract_password),
+            (Field::OpenLocation, &open),
+            (Field::PasswordPrompt, &password_prompt),
+            (Field::PreviewPassword, &preview_password),
+        ] {
+            input_subscriptions.push(cx.subscribe(
+                entity,
+                move |this: &mut Self, input, _event: &TextInputEvent, cx| {
+                    let text = input.read(cx).text().to_string();
+                    this.state.set_field_text(field, &text);
+                    cx.notify();
+                },
+            ));
+        }
+
         let mut app = Self {
             state: AppState::new(),
             root_focus: cx.focus_handle(),
             preview_image: None,
-            create_name_focus: cx.focus_handle(),
-            create_sources_focus: cx.focus_handle(),
-            create_dir_focus: cx.focus_handle(),
-            extract_dir_focus: cx.focus_handle(),
-            extract_password_focus: cx.focus_handle(),
-            open_focus: cx.focus_handle(),
-            password_prompt_focus: cx.focus_handle(),
-            preview_password_focus: cx.focus_handle(),
+            inputs: Inputs {
+                create_name,
+                create_sources,
+                create_dir,
+                extract_dir,
+                extract_password,
+                open,
+                password_prompt,
+                preview_password,
+            },
+            create_name_focus,
+            create_sources_focus,
+            create_dir_focus,
+            extract_dir_focus,
+            extract_password_focus,
+            open_focus,
+            password_prompt_focus,
+            preview_password_focus,
+            _input_subscriptions: input_subscriptions,
             window_title: "Lumen".to_string(),
         };
         if let Some(path) = initial {
@@ -184,10 +323,18 @@ impl LumenApp {
     /// 那种情况下回车必须由面板默认动作处理，否则界面会卡住没有反应（报告 §3.4）。
     fn field_focused(&self, window: &Window) -> bool {
         self.state
-            .edit
-            .field
-            .filter(|field| self.state.sheet_fields().contains(field))
-            .is_some_and(|field| self.focus_for(field).is_focused(window))
+            .sheet_fields()
+            .iter()
+            .any(|field| self.focus_for(*field).is_focused(window))
+    }
+
+    /// 当前聚焦的字段（只认当前面板里存在的输入框）。
+    fn focused_field(&self, window: &Window) -> Option<Field> {
+        self.state
+            .sheet_fields()
+            .iter()
+            .copied()
+            .find(|field| self.focus_for(*field).is_focused(window))
     }
 
     // ---- 标题栏与命令栏 ----
@@ -1253,15 +1400,15 @@ impl LumenApp {
 
     // ---- 面板骨架 ----
 
-    fn sheet_overlay(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    fn sheet_overlay(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let Some(sheet) = self.state.sheet.as_ref() else {
             return div();
         };
         let card = match sheet {
-            Sheet::Create(form) => self.create_sheet(form, window, theme, cx),
-            Sheet::Extract(form) => self.extract_sheet(form, window, theme, cx),
-            Sheet::Password(form) => self.password_sheet(form, window, theme, cx),
-            Sheet::Open(form) => self.open_sheet(form, window, theme, cx),
+            Sheet::Create(form) => self.create_sheet(form, theme, cx),
+            Sheet::Extract(form) => self.extract_sheet(form, theme, cx),
+            Sheet::Password(form) => self.password_sheet(form, theme, cx),
+            Sheet::Open(form) => self.open_sheet(form, theme, cx),
             Sheet::Conflicts(form) => self.conflict_sheet(form, theme, cx),
         };
 
@@ -1352,252 +1499,53 @@ impl LumenApp {
             .child(text)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn text_input(
-        &self,
-        id: &'static str,
-        field: Field,
-        placeholder: &'static str,
-        width: f32,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let value = self.state.field_text(field).unwrap_or("").to_string();
-        let handle = self.focus_for(field).clone();
-        let focused = handle.is_focused(window);
-        let secret = field.is_secret();
-        let display: String = if secret {
-            // 密码回显：只显示圆点，但数量与真实字符数一致（报告 §3.4/§5.6）。
-            "•".repeat(value.chars().count())
-        } else {
-            value.clone()
-        };
-        let select_all =
-            focused && self.state.edit.field == Some(field) && self.state.edit.select_all;
-        let cursor = if focused && self.state.edit.field == Some(field) {
-            self.state.edit.cursor.min(display.chars().count())
-        } else {
-            display.chars().count()
-        };
-        // 粗略估算文本宽度（CJK/emoji 约为 ASCII 的两倍），用于让文本跟随光标水平滚动。
-        let caret_x = approx_text_width(&display, cursor);
-        let visible_width = (width - 24.0).max(24.0);
-        let offset = (caret_x - visible_width + 14.0).max(0.0);
-        let show_placeholder = value.is_empty();
-        let theme_for_input = *theme;
-        let entity = cx.entity();
-        let input_focus = handle.clone();
-
-        div()
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(32.0))
-            .px(px(10.0))
-            .rounded(px(sizes::RADIUS_CONTROL))
-            .border_1()
-            .border_color(if focused {
-                theme.accent()
-            } else {
-                theme.line_strong()
-            })
-            .bg(theme.window())
-            .text_size(px(13.0))
-            .text_color(theme.primary_text())
-            // 把输入框注册成 GPUI 的文本输入目标：IME 组字/候选窗走框架的文本服务（报告 §5.6）。
-            .on_children_prepainted(move |bounds, window, cx| {
-                if let Some(bounds) = bounds.first() {
-                    window.handle_input(
-                        &input_focus,
-                        ElementInputHandler::new(*bounds, entity.clone()),
-                        cx,
-                    );
+    /// 输入框：统一由 [`TextInput`] 组件渲染，这里只做「表单值 → 组件」的受控同步。
+    ///
+    /// 组件本身是编辑的真相（光标、选区、IME、剪贴板），内容变化经订阅回写表单；
+    /// 快捷位置按钮等外部改动只改表单，这里再把值灌回组件。
+    fn text_input(&self, field: Field, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let entity = self.inputs.get(field).clone();
+        if let Some(value) = self.state.field_text(field) {
+            let value = value.to_string();
+            entity.update(cx, |input, _| {
+                // 封存中的密码字段只画圆点，不回灌明文（LS-B3-02）。
+                if !input.is_sealed() && input.text() != value {
+                    input.set_text(value);
                 }
-            })
-            .id(id)
-            .track_focus(&handle)
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    let handle = this.focus_for(field).clone();
-                    window.focus(&handle, cx);
-                    this.state.focus_field(field);
-                    cx.notify();
-                }),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let handle = this.focus_for(field).clone();
-                window.focus(&handle, cx);
-                this.state.focus_field(field);
-                cx.notify();
-            }))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                this.on_field_key(field, event, window, cx);
-            }))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .when(show_placeholder, |this| {
-                                this.text_color(theme_for_input.tertiary_text())
-                                    .child(placeholder)
-                            })
-                            .when(!show_placeholder, |this| {
-                                this.whitespace_nowrap()
-                                    .ml(px(-offset))
-                                    .when(select_all, |this| {
-                                        this.bg(theme_for_input.accent_soft())
-                                    })
-                                    .child(display)
-                            }),
-                    )
-                    .when(focused, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .top(px(4.0))
-                                .left(px((caret_x - offset).max(0.0)))
-                                .w(px(1.5))
-                                .h(px(15.0))
-                                .bg(theme_for_input.accent()),
-                        )
-                    }),
-            )
-            .into_any_element()
+            });
+        }
+        entity.into_any_element()
     }
 
-    fn on_field_key(
-        &mut self,
-        field: Field,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        tracing::debug!(?field, key = %event.keystroke.key, "按键（输入框）");
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key.as_str() == "tab" {
-            // Tab / Shift+Tab 在面板字段间移动焦点，键盘可以完整走完流程。
-            let delta = if modifiers.shift { -1 } else { 1 };
-            if let Some(next) = self.state.cycle_field(delta) {
-                let handle = self.focus_for(next).clone();
-                window.focus(&handle, cx);
-                self.state.focus_field(next);
-                cx.notify();
-            }
-            cx.stop_propagation();
-            return;
-        }
-        let command = modifiers.control || modifiers.platform;
-        if command {
-            match event.keystroke.key.as_str() {
-                "a" => {
-                    self.state.edit_select_all();
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
+    /// 密码字段失焦或面板关闭时抹掉组件里的明文，只按表单长度画圆点（LS-B3-02）。
+    ///
+    /// 这样做不会丢用户已输入的内容（表单里仍在），重新聚焦时再回灌；
+    /// 但进程堆里不再有「密码框已经不再显示却还留着明文」的窗口。
+    fn seal_secret_inputs(&mut self, window: &Window, cx: &mut Context<Self>) {
+        for field in [
+            Field::PasswordPrompt,
+            Field::ExtractPassword,
+            Field::PreviewPassword,
+        ] {
+            let focused = self.focus_for(field).is_focused(window);
+            let len = self
+                .state
+                .field_text(field)
+                .map(|text| text.chars().count());
+            let input = self.inputs.get(field).clone();
+            input.update(cx, |input, _| {
+                if focused && len.is_some() {
+                    input.unseal_secret();
+                } else if !input.is_sealed() || input.sealed_len() != len.unwrap_or(0) {
+                    input.seal_secret(len);
                 }
-                "v" => {
-                    if let Some(item) = cx.read_from_clipboard() {
-                        if let Some(text) = item.text() {
-                            self.state.edit_insert_at_cursor(&text);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                    }
-                    return;
-                }
-                "c" => {
-                    if let Some(text) = self.state.field_text(field) {
-                        if !field.is_secret() && !text.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                text.to_string(),
-                            ));
-                        }
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
-                "backspace" => {
-                    self.state.edit_backspace_word();
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                _ => return,
-            }
-        }
-        if modifiers.alt {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.state.edit_backspace_at_cursor();
-                cx.notify();
-                cx.stop_propagation();
-            }
-            "delete" => {
-                self.state.edit_delete_forward();
-                cx.notify();
-                cx.stop_propagation();
-            }
-            "left" => {
-                self.state.edit_move_cursor(-1);
-                cx.notify();
-                cx.stop_propagation();
-            }
-            "right" => {
-                self.state.edit_move_cursor(1);
-                cx.notify();
-                cx.stop_propagation();
-            }
-            "home" => {
-                self.state.edit_cursor_home();
-                cx.notify();
-                cx.stop_propagation();
-            }
-            "end" => {
-                self.state.edit_cursor_end();
-                cx.notify();
-                cx.stop_propagation();
-            }
-            "enter" => {
-                // 面板内 Enter 直接提交（QA-016）。
-                cx.stop_propagation();
-                self.confirm_sheet(cx);
-            }
-            "escape" => {
-                cx.stop_propagation();
-                self.state.close_sheet();
-                cx.notify();
-            }
-            _ => {
-                let plain = !modifiers.control && !modifiers.platform && !modifiers.alt;
-                if plain {
-                    if let Some(text) = &event.keystroke.key_char {
-                        cx.stop_propagation();
-                        self.state.edit_insert_at_cursor(text);
-                        cx.notify();
-                    }
-                }
-            }
+            });
         }
     }
 
     // ---- 创建压缩包 ----
 
-    fn create_sheet(
-        &self,
-        form: &CreateForm,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn create_sheet(&self, form: &CreateForm, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mut children: Vec<gpui::AnyElement> = vec![
             div()
                 .flex()
@@ -1609,15 +1557,7 @@ impl LumenApp {
                         .flex_1()
                         .gap(px(6.0))
                         .child(Self::field_label("名称", theme))
-                        .child(self.text_input(
-                            "create-name",
-                            Field::CreateName,
-                            "照片集",
-                            288.0,
-                            window,
-                            theme,
-                            cx,
-                        )),
+                        .child(self.text_input(Field::CreateName, cx)),
                 )
                 .child(
                     div()
@@ -1626,15 +1566,7 @@ impl LumenApp {
                         .flex_1()
                         .gap(px(6.0))
                         .child(Self::field_label("存储位置", theme))
-                        .child(self.text_input(
-                            "create-dir",
-                            Field::CreateDirectory,
-                            "下载",
-                            288.0,
-                            window,
-                            theme,
-                            cx,
-                        )),
+                        .child(self.text_input(Field::CreateDirectory, cx)),
                 )
                 .into_any_element(),
             div()
@@ -1645,15 +1577,7 @@ impl LumenApp {
                     "要压缩的内容（多个路径用 ; 分隔）",
                     theme,
                 ))
-                .child(self.text_input(
-                    "create-sources",
-                    Field::CreateSources,
-                    "拖入文件/文件夹，或粘贴路径",
-                    600.0,
-                    window,
-                    theme,
-                    cx,
-                ))
+                .child(self.text_input(Field::CreateSources, cx))
                 .into_any_element(),
         ];
 
@@ -2021,7 +1945,6 @@ impl LumenApp {
     fn extract_sheet(
         &self,
         form: &state::ExtractForm,
-        window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -2102,15 +2025,7 @@ impl LumenApp {
         );
         push_child(
             &mut children,
-            self.text_input(
-                "extract-dir",
-                Field::ExtractDestination,
-                "目标文件夹",
-                480.0,
-                window,
-                theme,
-                cx,
-            ),
+            self.text_input(Field::ExtractDestination, cx),
         );
 
         let smart_subfolder = form.create_subfolder;
@@ -2189,18 +2104,7 @@ impl LumenApp {
 
         if form.needs_password {
             push_child(&mut children, Self::field_label("密码", theme));
-            push_child(
-                &mut children,
-                self.text_input(
-                    "extract-password",
-                    Field::ExtractPassword,
-                    "此压缩包已加密，请输入密码",
-                    480.0,
-                    window,
-                    theme,
-                    cx,
-                ),
-            );
+            push_child(&mut children, self.text_input(Field::ExtractPassword, cx));
         }
 
         if let Some(error) = &form.error {
@@ -2247,13 +2151,7 @@ impl LumenApp {
 
     // ---- 密码 ----
 
-    fn password_sheet(
-        &self,
-        form: &PasswordForm,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn password_sheet(&self, form: &PasswordForm, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mut children: Vec<gpui::AnyElement> = vec![
             div()
                 .text_size(px(13.0))
@@ -2266,15 +2164,7 @@ impl LumenApp {
                         .unwrap_or_default()
                 ))
                 .into_any_element(),
-            self.text_input(
-                "password-input",
-                Field::PasswordPrompt,
-                "密码",
-                380.0,
-                window,
-                theme,
-                cx,
-            ),
+            self.text_input(Field::PasswordPrompt, cx),
         ];
         if let Some(error) = &form.error {
             push_child(
@@ -2330,24 +2220,10 @@ impl LumenApp {
 
     // ---- 打开压缩包 ----
 
-    fn open_sheet(
-        &self,
-        form: &OpenForm,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn open_sheet(&self, form: &OpenForm, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let mut children: Vec<gpui::AnyElement> = vec![
             Self::field_label("位置（文件夹或压缩包路径）", theme).into_any_element(),
-            self.text_input(
-                "open-path",
-                Field::OpenLocation,
-                "输入文件夹或压缩包路径",
-                480.0,
-                window,
-                theme,
-                cx,
-            ),
+            self.text_input(Field::OpenLocation, cx),
         ];
 
         let mut chips = Vec::new();
@@ -2889,7 +2765,7 @@ impl LumenApp {
         card
     }
 
-    fn preview_overlay(&mut self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    fn preview_overlay(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let Some(preview) = self.state.preview.clone() else {
             return div();
         };
@@ -3037,15 +2913,11 @@ impl LumenApp {
                                 .items_center()
                                 .gap(px(8.0))
                                 .p(px(12.0))
-                                .child(div().flex_1().child(self.text_input(
-                                    "preview-password",
-                                    Field::PreviewPassword,
-                                    "输入密码后预览",
-                                    420.0,
-                                    window,
-                                    theme,
-                                    cx,
-                                )))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .child(self.text_input(Field::PreviewPassword, cx)),
+                                )
                                 .child(
                                     components::primary_button("解密预览", theme)
                                         .id("preview-unlock")
@@ -3274,7 +3146,35 @@ impl LumenApp {
         let Some((path, password)) = self.state.take_password_input() else {
             return;
         };
-        self.state.open_with_password(path, password);
+        // 明文已经交给后台任务，组件里这份立刻抹掉（LS-B3-02）。
+        self.inputs
+            .password_prompt
+            .update(cx, |input, _| input.seal_secret(Some(0)));
+        // 与其他打开入口保持一致：解析放后台，UI 线程只等结果（LS-B3-01）。
+        tracing::info!(archive = ?path.file_name(), "开始用密码打开压缩包");
+        cx.spawn(async move |this, cx| {
+            let for_open = path.clone();
+            let task = cx.background_executor().spawn(async move {
+                // 密码所有权直接交给 `Archive`，不复制明文（LS-09）。
+                Archive::open_with(&for_open, OpenOptions::with_password(password))
+            });
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.apply_password_result(result);
+                let code = this.state.error.as_ref().map(|panel| panel.code);
+                if this.state.has_archive() {
+                    tracing::info!(archive = ?path.file_name(), "密码正确，压缩包已打开");
+                } else {
+                    tracing::warn!(
+                        archive = ?path.file_name(),
+                        code = ?code,
+                        "用密码打开压缩包失败"
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -3728,12 +3628,21 @@ impl LumenApp {
         }
         match event.keystroke.key.as_str() {
             "enter" => {
+                // 输入框不再自己吞 Enter（见 `crate::input`），面板里直接提交。
                 if self.state.sheet.is_some() {
-                    if !self.field_focused(window) {
-                        self.confirm_sheet(cx);
-                    }
+                    self.confirm_sheet(cx);
                 } else if self.state.has_archive() {
                     self.on_extract_action(&ExtractAll, window, cx);
+                }
+            }
+            "tab" if self.state.sheet.is_some() => {
+                // Tab / Shift+Tab 在面板字段间移动焦点，键盘可以完整走完流程。
+                let delta = if modifiers.shift { -1 } else { 1 };
+                let current = self.focused_field(window);
+                if let Some(next) = self.state.next_field(current, delta) {
+                    let handle = self.focus_for(next).clone();
+                    window.focus(&handle, cx);
+                    cx.notify();
                 }
             }
             "up" if self.state.sheet.is_none() && !self.text_focused(window) => {
@@ -3956,127 +3865,6 @@ impl gpui::Focusable for LumenApp {
     }
 }
 
-/// 把 GPUI 的文本输入事件（含 IME 组字）接到当前聚焦的输入框。
-///
-/// 这是「尽量复用框架输入基础设施」的落地：平台 IME 通过 `replace_text_in_range`
-/// 把组字结果送进来，候选窗位置由 `bounds_for_range` 提供（报告 §5.6）。
-/// 已知差距：组字下划线（marked range）暂未单独绘制，组字文本会直接落进输入框。
-impl EntityInputHandler for LumenApp {
-    fn text_for_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        adjusted_range: &mut Option<std::ops::Range<usize>>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let field = self.state.edit.field?;
-        let text = self.state.field_text(field)?.to_string();
-        let start = utf16_to_char_index(&text, range.start);
-        let end = utf16_to_char_index(&text, range.end).max(start);
-        *adjusted_range = Some(char_to_utf16_index(&text, start)..char_to_utf16_index(&text, end));
-        Some(text.chars().skip(start).take(end - start).collect())
-    }
-
-    fn selected_text_range(
-        &mut self,
-        _ignore_disabled_input: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        let field = self.state.edit.field?;
-        let text = self.state.field_text(field)?.to_string();
-        let range = if self.state.edit.select_all {
-            0..char_to_utf16_index(&text, text.chars().count())
-        } else {
-            let cursor = char_to_utf16_index(&text, self.state.edit.cursor);
-            cursor..cursor
-        };
-        Some(UTF16Selection {
-            range,
-            reversed: false,
-        })
-    }
-
-    fn marked_text_range(
-        &self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<std::ops::Range<usize>> {
-        None
-    }
-
-    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
-
-    fn replace_text_in_range(
-        &mut self,
-        range: Option<std::ops::Range<usize>>,
-        text: &str,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(field) = self.state.edit.field else {
-            return;
-        };
-        match range {
-            None => self.state.edit_insert_at_cursor(text),
-            Some(range) => {
-                let current = self.state.field_text(field).unwrap_or("").to_string();
-                let start = utf16_to_char_index(&current, range.start);
-                let end = utf16_to_char_index(&current, range.end).max(start);
-                if let Some(value) = self.state.field_mut(field) {
-                    let begin = crate::state::char_to_byte(value, start);
-                    let finish = crate::state::char_to_byte(value, end);
-                    value.replace_range(begin..finish, text);
-                }
-                self.state.edit.cursor = start + text.chars().count();
-                self.state.edit.select_all = false;
-            }
-        }
-        cx.notify();
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        range: Option<std::ops::Range<usize>>,
-        new_text: &str,
-        _new_selected_range: Option<std::ops::Range<usize>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // 不单独维护 marked range：组字文本直接写入，候选窗仍由系统的 IME 负责。
-        self.replace_text_in_range(range, new_text, window, cx);
-    }
-
-    fn bounds_for_range(
-        &mut self,
-        _range_utf16: std::ops::Range<usize>,
-        element_bounds: Bounds<Pixels>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        Some(element_bounds)
-    }
-
-    fn character_index_for_point(
-        &mut self,
-        _point: gpui::Point<Pixels>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<usize> {
-        None
-    }
-
-    fn text_length_utf16(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<usize> {
-        let field = self.state.edit.field?;
-        let text = self.state.field_text(field)?;
-        Some(text.encode_utf16().count())
-    }
-}
-
 impl Render for LumenApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = LIGHT;
@@ -4102,21 +3890,16 @@ impl Render for LumenApp {
         if let Some(field) = self.state.sheet_primary_field() {
             // 只有「焦点已经在本面板的某个字段上」时才保持不动。否则可能停在上一张面板
             // （例如打开失败后切到密码面板、打开面板切到解压面板），打字就落到看不见的框里。
-            let ready = self
-                .state
-                .edit
-                .field
-                .filter(|current| self.state.sheet_fields().contains(current))
-                .is_some_and(|current| self.focus_for(current).is_focused(window));
-            if !ready && !self.focus_for(field).is_focused(window) {
+            if self.focused_field(window).is_none() {
                 let handle = self.focus_for(field).clone();
                 window.focus(&handle, cx);
-                self.state.focus_field(field);
             }
         } else if self.state.sheet.is_some() && !root_focus.is_focused(window) {
             // 冲突面板没有输入框：焦点收回根视图，Enter 才会落到「开始解压」。
             cx.focus_self(window);
         }
+        // 焦点确定之后再处理密码字段：失焦/面板关闭就抹掉组件里的明文（LS-B3-02）。
+        self.seal_secret_inputs(window, cx);
 
         let mut root = div()
             .relative()
@@ -4202,10 +3985,10 @@ impl Render for LumenApp {
         }
 
         if sheet_open {
-            root = root.child(self.sheet_overlay(window, &theme, cx));
+            root = root.child(self.sheet_overlay(&theme, cx));
         }
         if preview_open {
-            root = root.child(self.preview_overlay(window, &theme, cx));
+            root = root.child(self.preview_overlay(&theme, cx));
         }
 
         // 窗口缩放命中区：4 条边 + 4 个角（报告 §2.1）。放在最上层，面板打开时也能缩放。
@@ -4344,31 +4127,6 @@ impl LumenApp {
         );
         edges
     }
-}
-
-/// UTF-16 下标（GPUI 文本协议）→ 字符下标。
-fn utf16_to_char_index(text: &str, utf16: usize) -> usize {
-    let mut units = 0;
-    for (index, ch) in text.chars().enumerate() {
-        if units >= utf16 {
-            return index;
-        }
-        units += ch.len_utf16();
-    }
-    text.chars().count()
-}
-
-/// 字符下标 → UTF-16 下标。
-fn char_to_utf16_index(text: &str, char_index: usize) -> usize {
-    text.chars().take(char_index).map(char::len_utf16).sum()
-}
-
-/// 估算文本像素宽度（13px 字号）：ASCII 约 7.2px，CJK/emoji 约 13px。
-fn approx_text_width(text: &str, chars: usize) -> f32 {
-    text.chars()
-        .take(chars)
-        .map(|ch| if ch.is_ascii() { 7.2 } else { 13.0 })
-        .sum()
 }
 
 /// 预览用的图片格式：按扩展名映射到渲染管线支持的解码器。

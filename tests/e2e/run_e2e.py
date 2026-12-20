@@ -106,6 +106,9 @@ class Harness:
         # 应用日志当成状态探针：无头环境看不到界面文字，日志能给出「开始解压/失败原因」。
         self.log_path = drv.lumen_log_path()
         self.log_offset = 0
+        # 启动前的日志大小：探针会在用例前重置读取游标，这里单独留一份基线，
+        # 用来核对「本次启动」写下的一次性日志（例如输入组件注册）。
+        self.launch_log_offset = 0
         self._log_error: str | None = None
 
     # -- 生命周期 ---------------------------------------------------------
@@ -118,6 +121,7 @@ class Harness:
             # 应用侧在 GPUI 之前记录 WM_KEYDOWN/WM_CHAR，用来区分「没到窗口」与「GPUI 忽略」。
             env.setdefault("LUMEN_INPUT_TRACE", "1")
         self.log_offset = self._log_size()
+        self.launch_log_offset = self.log_offset
         self.process = subprocess.Popen(
             [str(self.exe)],
             env=env,
@@ -172,6 +176,23 @@ class Harness:
 
     def reset_log_cursor(self) -> None:
         self.log_offset = self._log_size()
+
+    def read_log_since_launch(self) -> str:
+        """本次启动以来的完整日志（不受探针的游标重置影响）。"""
+        try:
+            size = self.log_path.stat().st_size
+        except OSError:
+            return ""
+        offset = self.launch_log_offset
+        if size < offset:
+            # 日志被重建/截断：从头上读。
+            offset = 0
+        try:
+            with self.log_path.open("rb") as handle:
+                handle.seek(offset)
+                return handle.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
         self._log_error = None
 
     def log_problem(self, kinds: tuple[str, ...] = ("解压失败", "创建压缩包失败", "打开压缩包失败")) -> str | None:
@@ -573,9 +594,17 @@ class Harness:
         self.key("enter")
         if password is not None:
             # 头部加密：密码面板打开即聚焦输入框，直接输入并回车。
+            # 密码校验必须走后台打开链路（LS-B3-01），应用会记「开始用密码打开压缩包」。
+            seen_password_open = self.log_count("开始用密码打开压缩包")
             self.sleep(0.8)
             self.type_checked(password, "打开密码", secret=True)
             self.key("enter")
+            self.wait_log(
+                "开始用密码打开压缩包",
+                seen_password_open,
+                6.0,
+                "确认密码后没有走后台打开链路（缺少「开始用密码打开压缩包」日志）",
+            )
         if expect_failure:
             # 错误面板出现即可（失败用例不断言标题）。
             self.sleep(0.8)
@@ -769,6 +798,86 @@ def window_controls(h: Harness) -> str:
     assert resized.width >= before.width, "拖动右边缘没有改变宽度"
     h.screenshot("after-window-controls")
     return f"{checks} 项窗口行为通过（{window.width}x{window.height}）"
+
+
+@case(
+    "input_component",
+    "输入组件：选区/Ctrl+A/C/V/X、Home/End、多字节输入与密码不可复制",
+    ["ui", "input"],
+)
+def input_component(h: Harness) -> str:
+    # 新输入组件在启动时就为 8 个字段建好了实体（旧的自绘光标/命中代码已删除）。
+    registered = h.read_log_since_launch().count("输入组件就绪")
+    assert registered >= 8, f"输入组件只注册了 {registered} 个字段（应为 8）"
+
+    seen = h.log_count("快捷键命中")
+    h.key("ctrl+n")
+    h.wait_log("快捷键命中", seen, 6.0, "Ctrl+N 没有命中新建面板")
+    h.sleep(0.5)
+    h.ensure_focus("输入组件")
+    h.key("ctrl+a")
+    h.type_checked("lumen", "初始输入")
+
+    # Home 之后输入应插到开头，End 之后应追加到末尾：验证光标定位而不是只会追加。
+    h.key("home")
+    h.input.type_text("X")
+    assert h.read_field_text() == "Xlumen", "Home 后输入没有插到开头"
+    h.key("end")
+    h.input.type_text("Y")
+    assert h.read_field_text() == "XlumenY", "End 后输入没有追加到末尾"
+
+    # 末尾收拢光标后 Shift+Home 选中整段 → 复制。
+    h.key("end")
+    h.key("shift+home")
+    h.key("ctrl+c")
+    copied = h.clipboard_text()
+    assert copied == "XlumenY", f"Ctrl+C 没有复制选区（剪贴板 {copied!r}）"
+
+    # 粘贴应替换当前选区，内容保持不变即为正确。
+    h.key("ctrl+v")
+    pasted = h.read_field_text()
+    assert pasted == "XlumenY", f"Ctrl+V 没有替换选区（读回 {pasted!r}）"
+
+    # 全选后剪切：字段清空，剪贴板保留原文。
+    h.key("ctrl+a")
+    h.key("ctrl+x")
+    h.sleep(0.2)
+    # 先读剪贴板：`read_field_text()` 会写哨兵，晚读就只剩哨兵了。
+    cut_clip = h.clipboard_text()
+    assert cut_clip == "XlumenY", f"Ctrl+X 没有把内容放进剪贴板（剪贴板 {cut_clip!r}）"
+    cut_left = h.read_field_text()
+    assert cut_left == "", f"Ctrl+X 没有剪切掉全部内容（读回 {cut_left!r}）"
+
+    # 粘回来再贴入中文/emoji：多字节字符走同一条粘贴路径（含 UTF-16 索引换算）。
+    # 上一步 `read_field_text()` 会把哨兵写进剪贴板，这里必须显式恢复待粘贴内容。
+    assert h.set_clipboard("XlumenY"), "写系统剪贴板失败"
+    h.key("ctrl+v")
+    assert h.set_clipboard("报告📦"), "写系统剪贴板失败"
+    h.key("ctrl+v")
+    multibyte = h.read_field_text()
+    assert multibyte == "XlumenY报告📦", f"多字节字符插入错位（读回 {multibyte!r}）"
+    h.screenshot("input-component")
+
+    # 密码字段：只显示圆点、复制被拒绝（剪贴板保持哨兵），日志里不能出现明文。
+    encrypted = h.data / "archives" / "encrypted.zip"
+    if not encrypted.exists():
+        h.log("SKIP 密码段：缺少 encrypted.zip")
+        return "输入/选区/剪贴板通过（密码段跳过）"
+    h.key("escape")
+    h.sleep(0.3)
+    h.open_archive(encrypted)
+    h.key("enter")
+    h.sleep(0.8)
+    h.key("tab")
+    h.type_checked("secret123", "解压密码", secret=True)
+    leaked = h.read_field_text()
+    assert leaked == "", f"密码框把明文复制到了剪贴板（读回 {leaked!r}）"
+    assert "secret123" not in h.read_log_tail(), "密码明文出现在应用日志里"
+    h.screenshot("password-masked")
+    h.key("escape")
+    h.key("ctrl+w")
+    h.wait_title_home()
+    return "选区/复制/粘贴/剪切/Home/End/多字节输入与密码不可复制均通过"
 
 
 @case("extract_zip", "打开 ZIP、浏览、全量解压并逐条目校验", ["open", "extract"])
