@@ -15,6 +15,8 @@ pub enum ShortcutAction {
     ToggleInspector,
     TaskCenter,
     Settings,
+    /// 校验当前压缩包（v0.2.0，Q4 建议 `Ctrl/Cmd+Shift+T`）。
+    VerifyArchive,
 }
 
 /// 一条快捷键：macOS 与 Windows/Linux 的写法。
@@ -77,6 +79,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
         mac: "⌘,",
         other: "Ctrl+,",
     },
+    Shortcut {
+        action: ShortcutAction::VerifyArchive,
+        mac: "⇧⌘T",
+        other: "Ctrl+Shift+T",
+    },
 ];
 
 /// 主修饰键的键帽写法。
@@ -127,8 +134,19 @@ mod tests {
             ShortcutAction::Extract,
             ShortcutAction::Preview,
             ShortcutAction::TaskCenter,
+            ShortcutAction::VerifyArchive,
         ] {
             assert!(!keycap(action).is_empty());
+        }
+    }
+
+    #[test]
+    fn verify_shortcut_is_shift_primary_t() {
+        let keycap = keycap(ShortcutAction::VerifyArchive);
+        if cfg!(target_os = "macos") {
+            assert_eq!(keycap, "⇧⌘T");
+        } else {
+            assert_eq!(keycap, "Ctrl+Shift+T");
         }
     }
 }

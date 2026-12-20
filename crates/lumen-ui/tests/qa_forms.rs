@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-use lumen_archive::{create_zip, Archive, CancelToken, CreateZipOptions, NullProgress};
+use lumen_archive::{create_archive, Archive, CancelToken, CreateOptions, NullProgress};
 use lumen_core::{CompressionLevel, OverwritePolicy, PurposePreset};
 use lumen_ui::state::{smart_subfolder_default, AppState};
 
@@ -21,8 +21,8 @@ fn zip_with_single_root(temp: &Path) -> std::path::PathBuf {
     let source = temp.join("单一根");
     write_file(&source.join("a.txt"), b"a");
     let zip_path = temp.join("single.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -130,8 +130,8 @@ fn smart_subfolder_default_follows_root_shape() {
     write_file(&left.join("a.txt"), b"a");
     write_file(&right.join("b.txt"), b"b");
     let multi = temp.path().join("multi.zip");
-    create_zip(
-        &CreateZipOptions::new(multi.clone(), vec![left, right]),
+    create_archive(
+        &CreateOptions::new(multi.clone(), vec![left, right]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -175,7 +175,7 @@ fn navigation_and_selection_drive_floating_bar_copy() {
 }
 
 /// 已知缺陷 LUMEN-QA-001：`CreateForm::to_options` 没有把「清理 macOS 辅助文件」
-/// 传进 `CreateZipOptions`，导致高级选项与「尽可能小」预设在真实创建时失效。
+/// 传进 `CreateOptions`，导致高级选项与「尽可能小」预设在真实创建时失效。
 /// 修复后请去掉 `#[ignore]`，本用例即成为回归门禁。
 #[test]
 fn smallest_preset_really_keeps_macos_metadata() {
@@ -196,10 +196,170 @@ fn smallest_preset_really_keeps_macos_metadata() {
         "「尽可能小」预设应关闭辅助文件清理"
     );
 
-    create_zip(&options, &NullProgress, &CancelToken::new()).expect("create");
+    create_archive(&options, &NullProgress, &CancelToken::new()).expect("create");
     let archive = Archive::open(&options.destination).expect("open");
     assert!(
         archive.entry("资料/.DS_Store").is_some(),
         "面板显示不清理时，产物里就应保留 .DS_Store"
+    );
+}
+
+// ---- v0.2.0：格式切换、加密校验、设置默认值 ----
+
+#[test]
+fn switching_format_updates_extension_and_options() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = temp.path().join("照片 集");
+    write_file(&source.join("a.txt"), b"a");
+
+    let mut state = AppState::new();
+    state.begin_create(vec![source.clone()], temp.path().to_path_buf());
+    let form = state.create_form_mut().expect("form");
+    form.name = "备份 2026".to_string();
+    form.set_format(lumen_core::ArchiveFormat::SevenZ);
+    assert_eq!(
+        form.destination(),
+        temp.path().join("备份 2026.7z"),
+        "切到 7Z 后扩展名必须跟着变"
+    );
+
+    let options = state.confirm_create().expect("options");
+    assert_eq!(options.format, lumen_core::ArchiveFormat::SevenZ);
+    assert_eq!(options.destination.extension().unwrap(), "7z");
+    assert!(options.encryption.is_none());
+}
+
+#[test]
+fn create_form_rejects_short_or_mismatched_passwords() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = temp.path().join("机密");
+    write_file(&source.join("a.txt"), b"a");
+
+    let mut state = AppState::new();
+    state.begin_create(vec![source], temp.path().to_path_buf());
+    {
+        let form = state.create_form_mut().expect("form");
+        form.encrypt = true;
+        form.password = "short".to_string();
+        form.password_confirm = "short".to_string();
+    }
+    assert!(
+        state.confirm_create().is_none(),
+        "短密码必须被拒绝（CP-04）"
+    );
+    assert_eq!(
+        state.create_form_mut().expect("form").error.as_deref(),
+        Some("密码至少需要 8 个字符。")
+    );
+
+    {
+        let form = state.create_form_mut().expect("form");
+        form.password = "correct-horse".to_string();
+        form.password_confirm = "correct-horse2".to_string();
+    }
+    assert!(state.confirm_create().is_none(), "两次密码不一致必须被拒绝");
+    assert_eq!(
+        state.create_form_mut().expect("form").error.as_deref(),
+        Some("两次输入的密码不一致。")
+    );
+}
+
+#[test]
+fn create_form_carries_aes_options_for_both_formats() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = temp.path().join("机密");
+    write_file(&source.join("a.txt"), b"a");
+
+    for format in [
+        lumen_core::ArchiveFormat::Zip,
+        lumen_core::ArchiveFormat::SevenZ,
+    ] {
+        let mut state = AppState::new();
+        state.begin_create(vec![source.clone()], temp.path().to_path_buf());
+        {
+            let form = state.create_form_mut().expect("form");
+            form.set_format(format);
+            form.encrypt = true;
+            form.encrypt_header = true;
+            form.password = "correct-horse".to_string();
+            form.password_confirm = "correct-horse".to_string();
+        }
+        let options = state.confirm_create().expect("options");
+        assert!(options.encryption.is_some(), "{format:?} 应带加密参数");
+        let debug = format!("{options:?}");
+        assert!(
+            !debug.contains("correct-horse"),
+            "Debug 不得泄漏密码：{debug}"
+        );
+    }
+}
+
+#[test]
+fn settings_defaults_flow_into_create_form() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = temp.path().join("素材");
+    write_file(&source.join("a.txt"), b"a");
+
+    let mut settings = lumen_core::Settings::default();
+    settings.compress.default_format = lumen_core::ArchiveFormat::SevenZ;
+    settings.compress.default_level = CompressionLevel::Smallest;
+    settings.compress.verify_after_create = false;
+    settings.last_create_dir = Some(temp.path().join("上次 位置"));
+
+    let mut state = AppState::with_settings(settings);
+    state.begin_create(vec![source], temp.path().to_path_buf());
+    let form = state.create_form_mut().expect("form");
+    assert_eq!(form.format, lumen_core::ArchiveFormat::SevenZ);
+    assert_eq!(form.level, CompressionLevel::Smallest);
+    assert!(!form.verify_after_create);
+    assert_eq!(form.directory, temp.path().join("上次 位置"));
+    assert_eq!(form.destination().extension().unwrap(), "7z");
+}
+
+#[test]
+fn confirm_create_persists_choices_into_settings() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = temp.path().join("素材");
+    write_file(&source.join("a.txt"), b"a");
+
+    let mut state = AppState::new();
+    state.begin_create(vec![source], temp.path().to_path_buf());
+    {
+        let form = state.create_form_mut().expect("form");
+        form.set_format(lumen_core::ArchiveFormat::SevenZ);
+        form.level = CompressionLevel::Fast;
+    }
+    assert!(state.confirm_create().is_some());
+    assert_eq!(
+        state.settings().compress.default_format,
+        lumen_core::ArchiveFormat::SevenZ
+    );
+    assert_eq!(
+        state.settings().compress.default_level,
+        CompressionLevel::Fast
+    );
+    assert_eq!(
+        state.settings().last_create_dir,
+        Some(temp.path().to_path_buf())
+    );
+    assert!(state.take_settings_dirty(), "确认创建设置后应标记为待落盘");
+    assert!(!state.take_settings_dirty(), "取过一次后应复位");
+}
+
+#[test]
+fn view_changes_are_marked_for_persistence() {
+    let mut state = AppState::new();
+    state.set_view_mode(lumen_core::ViewMode::List);
+    assert!(state.take_settings_dirty());
+    assert_eq!(
+        state.settings().appearance.view_mode,
+        lumen_core::ViewMode::List
+    );
+
+    state.toggle_inspector();
+    assert!(state.take_settings_dirty());
+    assert_eq!(
+        state.settings().appearance.show_inspector,
+        state.inspector_visible
     );
 }

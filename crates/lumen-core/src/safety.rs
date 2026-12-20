@@ -13,6 +13,37 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{ErrorCode, LumenError, Result};
 
+/// 创建时允许的条目数上限（与解压侧 `MAX_OPEN_ENTRIES` 同口径，SC-05）。
+pub const MAX_CREATE_ENTRIES: usize = 100_000;
+
+/// 创建时允许的单条路径层级上限（与解压侧 `MAX_ENTRY_DEPTH` 同口径）。
+pub const MAX_CREATE_DEPTH: usize = 64;
+
+/// 创建前的复杂度预检：条目数与层级超限时返回 `CP-06`。
+///
+/// 与解压侧共用同一组数字，避免「能解压但不能创建同结构的包」这种不对称。
+pub fn check_create_limits(entries: usize, max_depth: usize) -> Result<()> {
+    if entries > MAX_CREATE_ENTRIES {
+        return Err(LumenError::new(
+            ErrorCode::CreateTooComplex,
+            format!(
+                "待压缩内容包含超过 {} 个条目，超出当前版本的安全上限；请分批压缩。",
+                MAX_CREATE_ENTRIES
+            ),
+        ));
+    }
+    if max_depth > MAX_CREATE_DEPTH {
+        return Err(LumenError::new(
+            ErrorCode::CreateTooComplex,
+            format!(
+                "待压缩内容的目录层级超过 {} 层，超出当前版本的安全上限；请降低层级后重试。",
+                MAX_CREATE_DEPTH
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// 拒绝原因，便于测试与日志分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathRejection {
@@ -215,6 +246,21 @@ mod tests {
         assert!(!is_within(&root, &outside));
         assert!(!is_within(&root, &root.join("..").join("etc")));
         assert!(!is_within(&root, Path::new("a/b.txt")));
+    }
+
+    #[test]
+    fn create_limits_accept_reasonable_inputs() {
+        assert!(check_create_limits(0, 0).is_ok());
+        assert!(check_create_limits(MAX_CREATE_ENTRIES, MAX_CREATE_DEPTH).is_ok());
+    }
+
+    #[test]
+    fn create_limits_reject_too_many_entries_or_depth() {
+        let error = check_create_limits(MAX_CREATE_ENTRIES + 1, 1).expect_err("条目数超限");
+        assert_eq!(error.code(), ErrorCode::CreateTooComplex);
+
+        let error = check_create_limits(1, MAX_CREATE_DEPTH + 1).expect_err("层级超限");
+        assert_eq!(error.code(), ErrorCode::CreateTooComplex);
     }
 
     #[cfg(windows)]

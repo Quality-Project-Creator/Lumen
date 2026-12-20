@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use lumen_archive::{
-    create_zip, extract_archive, Archive, CancelToken, CreateZipOptions, ExtractOptions,
+    create_archive, extract_archive, Archive, CancelToken, CreateOptions, ExtractOptions,
     NullProgress,
 };
 use lumen_core::{ErrorCode, OverwritePolicy};
@@ -32,8 +32,8 @@ fn archive_info_reports_file_size_not_uncompressed_total() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("size.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -73,8 +73,8 @@ fn created_zip_permissions_follow_umask() {
     let source = temp.path().join("a.txt");
     fs::write(&source, b"hello").expect("source");
     let destination = temp.path().join("out.zip");
-    create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(destination.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -97,8 +97,8 @@ fn create_open_read_round_trip() {
     let source = sample_tree(temp.path());
     let destination = temp.path().join("照片集.zip");
 
-    let outcome = create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source]),
+    let outcome = create_archive(
+        &CreateOptions::new(destination.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -123,8 +123,8 @@ fn extract_writes_full_tree_and_cleans_staging() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -194,8 +194,8 @@ fn overwrite_keep_both_creates_numbered_copy() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -224,8 +224,8 @@ fn cancelled_extract_leaves_no_output() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -255,8 +255,8 @@ fn cancelled_create_leaves_no_archive() {
     let cancel = CancelToken::new();
     cancel.cancel();
 
-    let error = create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source]),
+    let error = create_archive(
+        &CreateOptions::new(destination.clone(), vec![source]),
         &NullProgress,
         &cancel,
     )
@@ -291,8 +291,8 @@ fn preview_truncates_large_entries() {
     let source = temp.path().join("big.txt");
     write_file(&source, &vec![b'a'; 4096]);
     let zip_path = temp.path().join("big.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -310,8 +310,8 @@ fn create_subfolder_puts_content_under_archive_stem() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("照片集打包.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -333,8 +333,8 @@ fn extracting_selected_folder_includes_descendants() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -362,8 +362,8 @@ fn preset_drives_level_and_metadata_cleaning() {
     write_file(&source.join(".DS_Store"), b"junk");
 
     let zip_path = temp.path().join("share.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source.clone()])
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source.clone()])
             .with_preset(lumen_core::PurposePreset::Share),
         &NullProgress,
         &CancelToken::new(),
@@ -378,8 +378,8 @@ fn preset_drives_level_and_metadata_cleaning() {
     );
 
     let keep_all = temp.path().join("smallest.zip");
-    create_zip(
-        &CreateZipOptions::new(keep_all.clone(), vec![source])
+    create_archive(
+        &CreateOptions::new(keep_all.clone(), vec![source])
             .with_preset(lumen_core::PurposePreset::Smallest),
         &NullProgress,
         &CancelToken::new(),
@@ -397,8 +397,8 @@ fn zip_entries_carry_modification_time() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("time.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -414,8 +414,8 @@ fn ask_policy_reports_conflicts_without_partial_writes() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -445,8 +445,8 @@ fn skip_policy_counts_skipped_entries() {
     let temp = tempfile::tempdir().expect("tempdir");
     let source = sample_tree(temp.path());
     let zip_path = temp.path().join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -472,16 +472,16 @@ fn create_never_includes_the_destination_archiveself() {
     write_file(&folder.join("a.txt"), b"a");
     let destination = folder.join("自包含.zip");
 
-    create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![folder.clone()]),
+    create_archive(
+        &CreateOptions::new(destination.clone(), vec![folder.clone()]),
         &NullProgress,
         &CancelToken::new(),
     )
     .expect("first create");
 
     // 第二次创建到同一目录（KeepBoth）：旧压缩包不应被打包进新压缩包。
-    let outcome = create_zip(
-        &CreateZipOptions::new(destination, vec![folder]).with_overwrite(OverwritePolicy::KeepBoth),
+    let outcome = create_archive(
+        &CreateOptions::new(destination, vec![folder]).with_overwrite(OverwritePolicy::KeepBoth),
         &NullProgress,
         &CancelToken::new(),
     )

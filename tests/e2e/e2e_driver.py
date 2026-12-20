@@ -735,14 +735,48 @@ class Input:
                 self.hotkey("cmd+v")
                 time.sleep(0.1)
             return
+        if not all(ord(char) < 128 for char in text):
+            # 中文/emoji 走剪贴板 + 真实 Ctrl+V：xdotool type 在无输入法环境里会丢字，
+            # 且 locale 缺失时直接失败；粘贴路径由 `input_component` 用例单独覆盖。
+            self._linux_paste(text)
+            return
         xdotool = shutil.which("xdotool")
         if xdotool:
-            subprocess.run(
+            # xdotool 按当前 locale 解释参数：LC_ALL 指向缺失的中文 locale 时，
+            # 非 ASCII 文本会直接失败（退出码 1）。固定到 UTF-8 locale 再敲。
+            env = os.environ.copy()
+            env["LC_ALL"] = "C.UTF-8"
+            env["LANG"] = "C.UTF-8"
+            result = subprocess.run(
                 [xdotool, "type", "--clearmodifiers", "--delay", "12", "--", text],
-                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
             )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"xdotool type 失败（{result.returncode}）：{result.stderr.strip()}"
+                )
         else:
             raise RuntimeError("Linux 上输入文本需要 xdotool")
+
+    def _linux_paste(self, text: str) -> None:
+        """Linux：写系统剪贴板再发真实 Ctrl+V（中文/emoji 没有可靠键码）。"""
+        payload = text.encode("utf-8")
+        xclip = shutil.which("xclip")
+        xsel = shutil.which("xsel")
+        if xclip:
+            subprocess.run(
+                [xclip, "-selection", "clipboard"], input=payload, check=True, timeout=10
+            )
+        elif xsel:
+            subprocess.run(
+                [xsel, "--clipboard", "--input"], input=payload, check=True, timeout=10
+            )
+        else:
+            raise RuntimeError("Linux 上粘贴中文需要 xclip 或 xsel")
+        self.hotkey("ctrl+v")
+        time.sleep(0.2)
 
     def _mac_type_ascii(self, text: str) -> None:
         """按物理键码逐个敲字符。

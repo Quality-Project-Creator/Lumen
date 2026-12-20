@@ -171,19 +171,35 @@ jobs:
             dist/*
             SHA256SUMS.txt
           body: |
-            Lumen ${{ github.ref_name }}
+            Lumen ${{ github.ref_name }} —「可信创建」
 
-            - 三平台构建产物见附件，`SHA256SUMS.txt` 为校验和。
-            - 安装器/签名/文件关联注册在 v0.1.1 补齐；当前为可执行压缩包。
+            本版新增：7Z 创建（LZMA2、空目录与时间戳）、ZIP / 7Z AES-256 加密创建、
+            创建后自检与手动校验、创建/解压偏好持久化；密码不进入日志、诊断与设置文件。
 
-            ### 已知问题（beta 阶段）
+            ### 产物
 
-            - **[P2] 压缩包体积显示**：右侧「压缩包详情」的「大小」是压缩包文件体积，
-              「解压后」才是内容总量；beta 阶段不承诺与系统文件管理器四舍五入完全一致。
-            - **[P3] 新建包权限**：按 0666 与 umask 收敛（常见 0644）；umask 更严时以系统设置为准。
-            - **[P3] 图片预览**：HEIC/AVIF 等解码器不支持的格式提示「解压后打开」；
-              极少数 PNG 会触发 GPUI 图片管线的一条内部告警（已默认关闭该日志目标），预览本身正常。
-            - **[P3] 解压面板**：切换「遇到同名文件」策略时说明行固定占位，仍有 1px 级重排；
-              图标视图上万条目未做虚拟滚动（v0.1.1）。
+            | 平台 | 文件 |
+            | --- | --- |
+            | Windows x64 | `lumen-windows-x64-${{ github.ref_name }}.zip` |
+            | macOS（通用） | `lumen-macos-${{ github.ref_name }}.tar.gz`（含 `Lumen.app`） |
+            | Linux x64 | `lumen-linux-x64-${{ github.ref_name }}.tar.gz` |
 
-            详见 `CHANGELOG.md` 与 `docs/release-notes-v0.1.0-beta.3.md`。
+            三个平台产物与合并后的 `SHA256SUMS.txt`（三行校验和）都在附件中。
+
+            ### 校验方法
+
+            ```bash
+            sha256sum -c SHA256SUMS.txt          # Linux
+            shasum -a 256 -c SHA256SUMS.txt      # macOS
+            Get-FileHash <文件> -Algorithm SHA256 # Windows PowerShell
+            ```
+
+            ### 已知限制
+
+            - 7Z 固实块上限 64 MiB，压缩率可能略低于 7-Zip 默认的无限固实块；
+            - 7Z 创建为单线程 LZMA2，512 MiB 不可压缩数据约需 4 分钟；
+            - ZIP AES 在 Windows 资源管理器与部分旧工具中不能直接打开，请改用 7Z 或 7-Zip / WinRAR；
+            - 加密包密码无法找回；
+            - 仍是未签名、无安装器的可执行压缩包；安装器、签名与文件关联在后续版本补齐。
+
+            完整说明见 `docs/release-notes-0.2.0.md`；已知限制与架构细节见 `docs/architecture.md` 第 13 章。

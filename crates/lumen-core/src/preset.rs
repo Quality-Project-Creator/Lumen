@@ -32,6 +32,29 @@ impl CompressionLevel {
             Self::Smallest => 9,
         }
     }
+
+    /// 映射到 7Z 的 LZMA2 预设（0–9）。
+    ///
+    /// 与 [`Self::deflate_level`] 分开定义：deflate 与 LZMA2 的「数值 6」不代表同一件事，
+    /// 共用一份映射会让两边的压缩率/耗时互相牵制（v0.2.0 范围 3.3 第 2 条）。
+    pub const fn lzma2_level(self) -> u32 {
+        match self {
+            Self::Fast => 1,
+            Self::Balanced => 6,
+            Self::Smallest => 9,
+        }
+    }
+
+    /// 映射到 LZMA2 字典大小（字节）。
+    ///
+    /// 字典不超过固实块上限（64 MiB），否则「有界内存」会被字典吃掉一大半。
+    pub const fn lzma2_dictionary(self) -> u32 {
+        match self {
+            Self::Fast => 8 * 1024 * 1024,
+            Self::Balanced => 16 * 1024 * 1024,
+            Self::Smallest => 32 * 1024 * 1024,
+        }
+    }
 }
 
 /// 同名冲突策略（解压与创建共用）。
@@ -85,7 +108,7 @@ impl PurposePreset {
     }
 
     pub const fn format(self) -> ArchiveFormat {
-        // v0.1 只有 ZIP 可写；v0.3 起 Smallest 在 7Z 可用时切换为 7Z。
+        // v0.2.0 起 7Z 也可创建，但预设不改变用户选择的格式（Q2：不自动切换格式）。
         ArchiveFormat::Zip
     }
 
@@ -131,5 +154,36 @@ mod tests {
     fn overwrite_default_is_ask() {
         assert_eq!(OverwritePolicy::default(), OverwritePolicy::Ask);
         assert!(OverwritePolicy::Ask.needs_prompt());
+    }
+
+    #[test]
+    fn levels_map_to_lzma2_presets_and_bounded_dictionaries() {
+        assert_eq!(CompressionLevel::Fast.lzma2_level(), 1);
+        assert_eq!(CompressionLevel::Balanced.lzma2_level(), 6);
+        assert_eq!(CompressionLevel::Smallest.lzma2_level(), 9);
+        // 字典不能超过固实块上限（64 MiB），否则有界内存失效。
+        for level in [
+            CompressionLevel::Fast,
+            CompressionLevel::Balanced,
+            CompressionLevel::Smallest,
+        ] {
+            let dictionary = level.lzma2_dictionary();
+            assert!(dictionary >= 1024 * 1024, "{level:?} 字典过小");
+            assert!(
+                dictionary <= 64 * 1024 * 1024,
+                "{level:?} 字典超过固实块上限"
+            );
+        }
+        assert!(
+            CompressionLevel::Fast.lzma2_dictionary()
+                < CompressionLevel::Smallest.lzma2_dictionary()
+        );
+    }
+
+    #[test]
+    fn presets_do_not_change_the_chosen_format() {
+        for preset in PurposePreset::ALL {
+            assert_eq!(preset.format(), ArchiveFormat::Zip);
+        }
     }
 }

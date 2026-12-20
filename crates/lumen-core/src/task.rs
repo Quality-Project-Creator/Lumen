@@ -16,6 +16,8 @@ pub struct TaskId(pub u64);
 pub enum TaskKind {
     Extract,
     Create,
+    /// 手动校验（v0.2.0）：只读遍历，不写盘。
+    Verify,
     PrepareDrag,
 }
 
@@ -24,6 +26,7 @@ impl TaskKind {
         match self {
             Self::Extract => "正在解压",
             Self::Create => "正在创建",
+            Self::Verify => "正在校验",
             Self::PrepareDrag => "正在准备拖放内容",
         }
     }

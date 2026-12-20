@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lumen_archive::{create_zip, Archive, CancelToken, CreateZipOptions, NullProgress};
+use lumen_archive::{create_archive, Archive, CancelToken, CreateOptions, NullProgress};
 use lumen_core::{ErrorCode, OverwritePolicy, PurposePreset};
 
 fn write_file(path: &Path, contents: &[u8]) {
@@ -19,8 +19,8 @@ fn create(
     destination: &Path,
     sources: Vec<PathBuf>,
 ) -> lumen_core::Result<lumen_archive::CreateOutcome> {
-    create_zip(
-        &CreateZipOptions::new(destination, sources),
+    create_archive(
+        &CreateOptions::new(destination, sources),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -106,8 +106,8 @@ fn macos_metadata_cleaning_follows_option() {
     write_file(&source.join("说明.txt"), b"keep");
 
     let cleaned = temp.path().join("cleaned.zip");
-    create_zip(
-        &CreateZipOptions::new(cleaned.clone(), vec![source.clone()]),
+    create_archive(
+        &CreateOptions::new(cleaned.clone(), vec![source.clone()]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -119,8 +119,8 @@ fn macos_metadata_cleaning_follows_option() {
     assert!(archive.entry("资料/desktop.ini").is_none());
 
     let kept = temp.path().join("kept.zip");
-    create_zip(
-        &CreateZipOptions::new(kept.clone(), vec![source]).with_preset(PurposePreset::Smallest),
+    create_archive(
+        &CreateOptions::new(kept.clone(), vec![source]).with_preset(PurposePreset::Smallest),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -161,16 +161,16 @@ fn compression_levels_change_output_size() {
     write_file(&source.join("big.txt"), body.as_bytes());
 
     let fast = temp.path().join("fast.zip");
-    create_zip(
-        &CreateZipOptions::new(fast.clone(), vec![source.clone()])
+    create_archive(
+        &CreateOptions::new(fast.clone(), vec![source.clone()])
             .with_level(lumen_core::CompressionLevel::Fast),
         &NullProgress,
         &CancelToken::new(),
     )
     .expect("fast");
     let small = temp.path().join("small.zip");
-    create_zip(
-        &CreateZipOptions::new(small.clone(), vec![source])
+    create_archive(
+        &CreateOptions::new(small.clone(), vec![source])
             .with_level(lumen_core::CompressionLevel::Smallest),
         &NullProgress,
         &CancelToken::new(),
@@ -209,8 +209,8 @@ fn keep_both_does_not_touch_original_on_disk() {
     create(&destination, vec![source.clone()]).expect("first");
     let original = fs::read(&destination).expect("read original");
 
-    create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source])
+    create_archive(
+        &CreateOptions::new(destination.clone(), vec![source])
             .with_overwrite(OverwritePolicy::KeepBoth),
         &NullProgress,
         &CancelToken::new(),

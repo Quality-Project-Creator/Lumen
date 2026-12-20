@@ -17,7 +17,7 @@
 | 能力 | 选择 | 许可证 | 理由 |
 | --- | --- | --- | --- |
 | ZIP 读写 | `zip 9.9`（`default-features=false`, `deflate-flate2`） | MIT | ZIP64、UTF-8 名、ZipCrypto/AES 读取；纯 Rust |
-| 7Z 读 | `sevenz-rust2 0.28` | Apache-2.0 | 纯 Rust；不捆绑 7-Zip |
+| 7Z 读写 | `sevenz-rust2 0.28`（`compress` + `aes256`） | Apache-2.0 | 纯 Rust；v0.2.0 起用于 7Z 创建与 AES-256，见 ADR-0008 |
 | TAR | `tar 0.4` | MIT/Apache-2.0 | 事实标准 |
 | GZ | `flate2 1`（rust_backend） | MIT/Apache-2.0 | miniz_oxide，无 C |
 | BZ2 | `bzip2 0.6`（默认 `libbz2-rs-sys`） | MIT/Apache-2.0 | 纯 Rust 解码 |
@@ -41,7 +41,7 @@ RAR 解压的事实标准实现（UnRAR 源码）许可证明确限制「用其�
 ## 后果
 
 - 正面：全链路纯 Rust，三平台构建不需要额外系统依赖（GUI 库另计）；许可证全部为 MIT/Apache-2.0。
-- 负面：RAR 用户需要外部工具；`.tar.xz` 需要一次中间落盘；7Z 创建延后。
+- 负面：RAR 用户需要外部工具；`.tar.xz` 需要一次中间落盘；7Z 创建延后到 v0.2.0。
 - 已知风险：
   - `zip 9.x` API 与 0.6/2.x 差异较大，升级需读 CHANGELOG；
   - `.tar.xz` 仍要一次中间落盘（系统临时目录），但解码是流式的、输出有上限，
@@ -62,3 +62,21 @@ RAR 解压的事实标准实现（UnRAR 源码）许可证明确限制「用其�
 - 需要 v0.2 的 RAR 支持；
 - `zip` 出现无法绕过的安全公告；
 - 需要 7Z 创建（v0.3）时重新评估 `sevenz-rust2` 的写入能力与许可。
+
+
+## 增补（v0.2.0，2026-12-20）
+
+v0.2.0 需要写 7Z 并使用 AES-256。原表只覆盖读取，这里补上写入侧的决策，细节见
+[ADR-0008](0008-creation-7z-encryption.md)：
+
+| 能力 | 选择 | 许可证 | 理由 |
+| --- | --- | --- | --- |
+| 7Z 写 | `sevenz-rust2 0.28`，显式启用 `compress` + `aes256` + `util` | Apache-2.0 | 纯 Rust、无 C 工具链；与读取共用同一 crate，减少一套依赖 |
+| 7Z AES-256 | `AesEncoderOptions` + 可选 `set_encrypt_header` | 同上 | 头部加密可选；密码只在本进程内存中 |
+| ZIP AES-256 写 | `zip 9.9` 的 `aes-crypto`（MIT） | MIT | 与读取共用 crate；纯 Rust（aes/hmac/pbkdf2/sha1） |
+
+不做的事：
+
+- 不提供 ZipCrypto 写入（算法不安全，且会误导用户）；
+- 不调用系统 `7z` 创建（三平台不保证存在，密码会进入命令行参数）；
+- 不引入新的压缩实现 crate（`lzma-rust2` 已由 `sevenz-rust2` 传递引入，版本以锁文件为准）。

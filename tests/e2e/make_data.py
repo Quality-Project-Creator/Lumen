@@ -71,6 +71,37 @@ def write_sources(root: Path) -> None:
     (src / "空目录").mkdir(parents=True, exist_ok=True)
 
 
+def write_cancel_source(root: Path, size: int = 96 * 1024 * 1024) -> None:
+    """取消用例的输入：不可压缩的伪随机数据（LZMA2/deflate 都要花时间）。"""
+    src = root / "src-cancel"
+    src.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(20261220)
+    with (src / "big.bin").open("wb") as handle:
+        remaining = size
+        while remaining > 0:
+            chunk = bytes(rng.getrandbits(8) for _ in range(min(1 << 20, remaining)))
+            handle.write(chunk)
+            remaining -= len(chunk)
+
+
+def write_crc_corrupt(path: Path) -> None:
+    """合法 ZIP 目录 + 被改坏的数据区：打开正常，读取时 CRC 不匹配。"""
+    marker = b"LUMEN-CRC-PROBE"
+    payload = marker + b"A" * 4096
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:
+        info = zipfile.ZipInfo("probe.txt")
+        info.compress_type = zipfile.ZIP_STORED
+        info.external_attr = 0o644 << 16
+        zf.writestr(info, payload)
+    data = path.read_bytes()
+    start = data.index(marker) + len(marker)
+    # 只改数据区，不动本地头/中央目录：读目录仍成功，读条目才报 CRC 错误。
+    corrupted = bytearray(data)
+    for offset in range(start, start + 64):
+        corrupted[offset] ^= 0xFF
+    path.write_bytes(bytes(corrupted))
+
+
 def add_zip_file(zf: zipfile.ZipFile, name: str, data: bytes) -> None:
     info = zipfile.ZipInfo(name)
     info.compress_type = zipfile.ZIP_DEFLATED
@@ -136,10 +167,15 @@ def main() -> int:
     archives.mkdir(exist_ok=True)
     write_sources(out)
     src = out / "src"
+    write_cancel_source(out)
 
     dirs = ["空目录/"]
     basic_files = dict(SRC_FILES)
-    manifest: dict = {"sources": {"src": str(src)}, "archives": {}, "sevenzip": sevenzip}
+    manifest: dict = {
+        "sources": {"src": str(src), "src-cancel": str(out / "src-cancel")},
+        "archives": {},
+        "sevenzip": sevenzip,
+    }
 
     # ZIP 家族
     build_zip(archives / "basic.zip", basic_files, dirs)
@@ -217,6 +253,10 @@ def main() -> int:
     manifest["archives"]["empty.zip"] = []
     build_zip(archives / "dirs-only.zip", {}, ["folder/", "folder/sub/"])
     manifest["archives"]["dirs-only.zip"] = entry_list({}, ["folder/", "folder/sub/"])
+
+    # CRC 损坏但目录可读：手动校验用例（VF-01）
+    write_crc_corrupt(archives / "crc-corrupt.zip")
+    manifest["archives"]["crc-corrupt.zip"] = {"corrupt_entry": True}
 
     # 损坏包 / 不支持格式
     (archives / "corrupt.zip").write_bytes(b"PK\x03\x04" + bytes(random.Random(7).randrange(256) for _ in range(180)))

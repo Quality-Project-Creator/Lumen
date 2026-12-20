@@ -131,8 +131,8 @@ fn many_entries_survive_create_list_extract() {
     }
 
     let zip_path: PathBuf = temp.path().join("批量.zip");
-    lumen_archive::create_zip(
-        &lumen_archive::CreateZipOptions::new(zip_path.clone(), vec![source]),
+    lumen_archive::create_archive(
+        &lumen_archive::CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -172,8 +172,8 @@ fn deeply_nested_paths_are_extracted_in_full() {
     fs::write(nested.join("end.txt"), b"bottom").expect("write");
 
     let zip_path = temp.path().join("深.zip");
-    lumen_archive::create_zip(
-        &lumen_archive::CreateZipOptions::new(zip_path.clone(), vec![source]),
+    lumen_archive::create_archive(
+        &lumen_archive::CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )

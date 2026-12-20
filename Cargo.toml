@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0-beta.3"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -47,7 +47,9 @@ lzma-rust2 = { version = "0.26", default-features = false, features = [
     "std",
     "xz",
 ] }
-sevenz-rust2 = "0.28"
+# 7Z 写入需要 `compress`（LZMA2）与 `aes256`（AES-256 头部/内容加密）。
+# 显式列出所需特性，避免默认特性变动悄悄改变能力（ADR-0008）。
+sevenz-rust2 = { version = "0.28", features = ["compress", "aes256", "util"] }
 walkdir = "2"
 tempfile = "3"
 

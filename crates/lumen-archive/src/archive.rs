@@ -74,6 +74,8 @@ enum Backend {
 pub struct Archive {
     info: ArchiveInfo,
     entries: Vec<EntryMeta>,
+    /// 每个条目在后端里的原始序号（ZIP 用于逐序号校验；其他格式为 `None`）。
+    backend_positions: Vec<Option<usize>>,
     backend: Backend,
     password: Option<String>,
 }
@@ -135,10 +137,16 @@ impl Archive {
             }
         };
 
+        // 后端序号映射：ZIP 的「可见条目序号 → 压缩包内部序号」，
+        // 补齐隐式目录时必须同步插入 `None`，否则按序号校验会错位（v0.2.0）。
+        let mut backend_positions: Vec<Option<usize>> = match &backend {
+            Backend::Zip(zip) => zip.indices.iter().copied().map(Some).collect(),
+            _ => vec![None; entries.len()],
+        };
         let mut entries = entries;
         // 有些工具写 ZIP 时不写目录条目（只有 `src/a.txt`），
         // 这里补齐隐式目录，保证面包屑、图标视图、「解压所选文件夹」都能工作。
-        ensure_implicit_dirs(&mut entries)?;
+        ensure_implicit_dirs(&mut entries, &mut backend_positions)?;
 
         let summary =
             ArchiveSummary::from_entries(path.to_string_lossy().into_owned(), format, &entries);
@@ -156,6 +164,7 @@ impl Archive {
         Ok(Self {
             info,
             entries,
+            backend_positions,
             backend,
             password,
         })
@@ -175,6 +184,11 @@ impl Archive {
 
     pub fn entries(&self) -> &[EntryMeta] {
         &self.entries
+    }
+
+    /// 打开时使用的密码（用于手动校验复用，不用于日志/展示）。
+    pub fn password(&self) -> Option<&str> {
+        self.password.as_deref()
     }
 
     pub fn entry(&self, path: &str) -> Option<&EntryMeta> {
@@ -222,6 +236,50 @@ impl Archive {
         }
     }
 
+    /// 按**条目序号**读取（校验用）。
+    ///
+    /// 与 [`Self::read_entry`] 的区别：不经过「名称 → 索引」映射，重复条目也能逐条读到
+    /// （为 LS-11 留余地，v0.2.0 范围 3.5 第 2 条）。
+    pub fn read_entry_at<W: Write>(&mut self, position: usize, writer: &mut W) -> Result<u64> {
+        let Some(entry) = self.entries.get(position) else {
+            return Err(LumenError::new(
+                ErrorCode::AppInternal,
+                "校验时条目序号越界。",
+            ));
+        };
+        let path = entry.path.clone();
+        let kind = entry.kind;
+        let encrypted = entry.encrypted;
+        if matches!(kind, EntryKind::Directory) {
+            return Ok(0);
+        }
+        if matches!(kind, EntryKind::Symlink) {
+            return Err(LumenError::new(
+                ErrorCode::ExtractPathUnsafe,
+                "符号链接条目不会读取。",
+            ));
+        }
+
+        match &mut self.backend {
+            Backend::Zip(backend) => {
+                match self.backend_positions.get(position).copied().flatten() {
+                    Some(index) => zip::read_zip_index(
+                        backend,
+                        index,
+                        encrypted,
+                        self.password.as_deref(),
+                        writer,
+                    ),
+                    None => self.read_entry(&path, writer),
+                }
+            }
+            // 7Z 是「按块顺序解码 + 末尾补零长度条目」的遍历顺序，与目录表顺序不同；
+            // 这里按条目名读回（7Z 规范不允许重复名，`create` 侧也会去重）。
+            // ZIP 的逐序号读取仍保留，重复条目也能逐条校验（为 LS-11 留余地）。
+            _ => self.read_entry(&path, writer),
+        }
+    }
+
     /// 读取条目开头，供预览使用（规格 6.10：文本最长 2 MB）。
     pub fn read_preview(&mut self, entry_path: &str, limit: usize) -> Result<PreviewData> {
         let mut sink = LimitedVec::new(limit);
@@ -256,7 +314,10 @@ struct LimitedVec {
 ///
 /// 上限：条目数超过 [`MAX_OPEN_ENTRIES`] 或单条路径超过 [`MAX_ENTRY_DEPTH`] 层时
 /// 返回 `OPEN-06`，避免「打开」被畸形压缩包拖死。
-fn ensure_implicit_dirs(entries: &mut Vec<EntryMeta>) -> Result<()> {
+fn ensure_implicit_dirs(
+    entries: &mut Vec<EntryMeta>,
+    backend_positions: &mut Vec<Option<usize>>,
+) -> Result<()> {
     if entries.len() > MAX_OPEN_ENTRIES {
         return Err(LumenError::new(
             ErrorCode::OpenTooComplex,
@@ -329,15 +390,31 @@ fn ensure_implicit_dirs(entries: &mut Vec<EntryMeta>) -> Result<()> {
     }
 
     if !added.is_empty() {
+        let added_count = added.len();
         entries.extend(added);
-        entries.sort_by(|a, b| {
+        backend_positions.extend(std::iter::repeat_n(None, added_count));
+        // 排序时必须把「后端序号」一起带走，否则 ZIP 的逐序号校验会按到别的条目上。
+        let mut pairs: Vec<(EntryMeta, Option<usize>)> =
+            entries.drain(..).zip(backend_positions.drain(..)).collect();
+        pairs.sort_by(|(a, _), (b, _)| {
             a.path
                 .to_lowercase()
                 .cmp(&b.path.to_lowercase())
                 .then_with(|| a.path.cmp(&b.path))
         });
+        for (entry, position) in pairs {
+            entries.push(entry);
+            backend_positions.push(position);
+        }
     }
     Ok(())
+}
+
+/// 单测入口：不需要后端序号映射。
+#[cfg(test)]
+fn ensure_implicit_dirs_only(entries: &mut Vec<EntryMeta>) -> Result<()> {
+    let mut positions = vec![None; entries.len()];
+    ensure_implicit_dirs(entries, &mut positions)
 }
 
 impl LimitedVec {
@@ -416,7 +493,7 @@ mod tests {
     #[test]
     fn synthesizes_missing_parent_directories() {
         let mut entries = vec![file_entry("照片/城市/a.txt")];
-        ensure_implicit_dirs(&mut entries).expect("ok");
+        ensure_implicit_dirs_only(&mut entries).expect("ok");
         let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
         assert!(paths.contains(&"照片"));
         assert!(paths.contains(&"照片/城市"));
@@ -427,7 +504,7 @@ mod tests {
     #[test]
     fn skips_unsafe_prefixes() {
         let mut entries = vec![file_entry("../etc/passwd")];
-        ensure_implicit_dirs(&mut entries).expect("ok");
+        ensure_implicit_dirs_only(&mut entries).expect("ok");
         assert_eq!(entries.len(), 1, "不安全的路径不应生成目录条目");
     }
 
@@ -435,7 +512,7 @@ mod tests {
     fn rejects_paths_deeper_than_limit() {
         let deep = vec!["层"; MAX_ENTRY_DEPTH + 1].join("/");
         let mut entries = vec![file_entry(&format!("{deep}/a.txt"))];
-        let error = ensure_implicit_dirs(&mut entries).expect_err("应当拒绝");
+        let error = ensure_implicit_dirs_only(&mut entries).expect_err("应当拒绝");
         assert_eq!(error.code(), ErrorCode::OpenTooComplex);
     }
 
@@ -444,7 +521,7 @@ mod tests {
         let mut entries: Vec<EntryMeta> = (0..=MAX_OPEN_ENTRIES)
             .map(|index| file_entry(&format!("a{index}.txt")))
             .collect();
-        let error = ensure_implicit_dirs(&mut entries).expect_err("应当拒绝");
+        let error = ensure_implicit_dirs_only(&mut entries).expect_err("应当拒绝");
         assert_eq!(error.code(), ErrorCode::OpenTooComplex);
     }
 
@@ -453,7 +530,7 @@ mod tests {
         // 64 层：不应报错，也不应产生重复目录。
         let deep = vec!["层"; MAX_ENTRY_DEPTH - 1].join("/");
         let mut entries = vec![file_entry(&format!("{deep}/a.txt"))];
-        ensure_implicit_dirs(&mut entries).expect("ok");
+        ensure_implicit_dirs_only(&mut entries).expect("ok");
         let directories = entries
             .iter()
             .filter(|entry| matches!(entry.kind, EntryKind::Directory))
@@ -473,7 +550,7 @@ mod tests {
             file_entry("照片/a.txt"),
             file_entry("照片/b.txt"),
         ];
-        ensure_implicit_dirs(&mut entries).expect("ok");
+        ensure_implicit_dirs_only(&mut entries).expect("ok");
         let photos = entries.iter().filter(|entry| entry.path == "照片").count();
         assert_eq!(photos, 1);
     }
