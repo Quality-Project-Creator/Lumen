@@ -49,6 +49,13 @@ Lumen 的 E2E 不是「调用 CLI 检查返回值」，而是**用真实系统�
 | `preview_text_image` | 文本与图片预览 |
 | `conflict_policies` | 替换 / 保留两者 / 跳过 / 询问逐项选择（报告 §3.6） |
 | `create_zip` | 新建 ZIP 的内容、SHA256、时间戳不是 1980（报告 §4.1） |
+| `create_7z` | 新建 7Z：LZMA2、空目录、0 B、中文/空格/emoji、时间戳（报告 §4.0） |
+| `create_7z_encrypted` | 7Z AES-256 + 头部加密：密码二次确认拦截、无密码不可列名（报告 §4.2） |
+| `create_zip_aes` | ZIP AES-256：7z 可解密、Python `zipfile` 不可读（报告 §4.2） |
+| `verify_archive_ok` | Ctrl+Shift+T 手动校验正常包：条目数、结论日志（报告 §4.3） |
+| `verify_archive_corrupt` | 坏 CRC：返回 VF-01 并指出失败条目（报告 §4.3） |
+| `create_cancel` | 取消创建：无成品、无 `.lumen-create-*` 残留（报告 §4.4） |
+| `settings_persist` | 设置原子写/0600/无密码，重启恢复 7Z 与上次目录（报告 §4.5） |
 | `double_click_open_external` | 双击文件解压到临时目录（报告 §5.8） |
 | `exit_to_home` | Esc / Ctrl+W 回首页并可重新打开（报告 §2.3） |
 
@@ -65,11 +72,21 @@ Lumen 的 E2E 不是「调用 CLI 检查返回值」，而是**用真实系统�
 - 「解压根」自动识别：界面会按规格 6.7 智能建子文件夹（包内根目录只有一个文件夹时不建），
   所以比对时先定位真实根（目标目录或目标目录下的一层子目录），再逐条目比对。
 - 新建 ZIP 用 Python `zipfile` 读取：条目名、内容 SHA256、时间戳年份 ≥ 2020。
+- 新建 7Z 用系统 `7z` 作 oracle：`7z t` 校验 CRC，`7z x` 解出后逐条目比对
+  名称/大小/SHA256，另外断言 `Method = LZMA2`、空目录条目存在、`Modified ≥ 2020`；
+- ZIP AES 额外断言 `7z t -p` 通过、`7z l -slt` 显示 `AES-256`、Python `zipfile`
+  读取条目抛 `RuntimeError/NotImplementedError`（说明不是明文存储）；
+- 7Z 头部加密额外断言：无密码 `7z l` 失败、有密码可列名与校验；
+- 密码安全：用例结束检查应用日志不含明文密码；
+- 取消创建：触发后轮询目标目录，确认既无成品也无 `.lumen-create-*` 临时文件；
+- 设置持久化：直接校验 `settings.json` 的字段（schema/default_format/verify/last_create_dir）、
+  Unix 权限 0600、不含 `password/secret/salt`；随后重启应用并在 GUI 里再建一个包，
+  用「落在上次目录 + `.7z` 扩展名」证明设置被真实加载。
 - 单文件流用例校验解压后大小与内容（覆盖报告 §4.2 的 0 B 显示问题）。
 - 冲突策略按语义校验（与解压根位置无关）：`skip` 不得出现新内容、`replace` 不得留旧内容
   也不得出现 ` (1)` 副本、`keep_both` / `ask` 必须出现 ` (1)` 副本。
-- `7z` 只用于**生成** 7Z / 加密样本；期望值来自 Python 标准库计算出的哈希，
-  不使用任何 CLI 代替 GUI 操作。
+- `7z` 只用于**生成**样本、以及创建类用例的**只读校验**（`t` / `l` / `x` 到临时目录）；
+  期望值来自 Python 标准库计算出的哈希，不使用任何 CLI 代替 GUI 操作。
 
 ## 4. 失败与证据
 
@@ -134,6 +151,9 @@ caffeinate -dimsu .venv-e2e/bin/python tests/e2e/run_e2e.py \
 
 只跑某个用例：`--only extract_zip,create_zip`。
 
+v0.2.0 起脚本会设置 `LUMEN_CONFIG_DIR=<artifacts>/config`，让设置文件写进本次 artifact，
+避免上一次运行的默认格式/上次目录影响断言（`env::config_dir` 的测试钩子，生产环境不设则走平台惯例）。
+
 ### 等待与状态判据
 
 - 所有等待都是轮询（0.25–0.3s），没有整段 sleep；超时上限：
@@ -169,6 +189,20 @@ zipslip PASS   many1500 PASS   nested_archive PASS   nested_dirs PASS
 views_sort_select PASS   preview_text_image PASS   conflict_policies PASS
 create_zip PASS   double_click_open_external PASS   exit_to_home PASS
 汇总：PASS 20 / FAIL 0 / SKIP 0 / RESTRICTED 0（含 256.8s mp4 录像与逐用例截图）
+
+v0.2.0（可信创建，共 27 个用例）：
+
+```
+window_controls PASS   input_component PASS   extract_zip PASS   extract_7z PASS
+extract_tar_family PASS   extract_streams PASS   empty_and_dirs PASS
+corrupt_and_unsupported PASS   encrypted_zip PASS   header_encrypted_7z PASS
+zipslip PASS   many1500 PASS   nested_archive PASS   nested_dirs PASS
+views_sort_select PASS   preview_text_image PASS   conflict_policies PASS
+create_zip PASS   create_7z PASS   create_7z_encrypted PASS   create_zip_aes PASS
+verify_archive_ok PASS   verify_archive_corrupt PASS   create_cancel PASS
+settings_persist PASS   double_click_open_external PASS   exit_to_home PASS
+汇总：PASS 27 / FAIL 0 / SKIP 0 / RESTRICTED 0（413.2s，mp4 412.4s / 6177 帧，截图 56 张）
+```
 ```
 
 Windows / macOS 由本工作流在托管 runner 上首次执行；前 3 次运行可能需要根据
@@ -281,6 +315,12 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 - 自动化用键盘优先（Ctrl+O / Ctrl+N / Enter / Tab / Alt+方向），
   只有列表行选择、窗口拖动等必须用鼠标；UI 布局大改时只需更新 `run_e2e.py`
   顶部的尺寸常量（标题栏 52 / 面包屑 40 / 表头 28 / 行高 32）。
+- 创建面板的格式/加密/自检都有键盘入口（`Alt+Z` / `Alt+7` / `Alt+E` / `Alt+V`），
+  取消全部任务为 `Ctrl+Shift+X`；这些入口在界面上有文案提示，E2E 以应用日志
+  「创建格式切换 format=…」「创建加密开关切换」「任务已取消」为判据，不点坐标。
+- 7Z 的固实块上限 64 MiB（ADR-0008）：压缩率略低于 7-Zip 默认的无限固实块；
+  7Z 手动校验按名称读回（库的遍历顺序是块顺序 + 末尾零长度条目），
+  重复名在 7Z 规范里本就不允许。
 - **IME 组字无法注入**：三平台驱动都只发真实键鼠（XTest / SendInput / CGEvent），
   没有输入法协议通道，所以「候选窗 + preedit 下划线」这一段不能靠 E2E 触发。
   输入组件把组字结果落在 `input.rs` 的 `replace_and_mark_text_in_range`（应用日志
@@ -308,13 +348,13 @@ Python 后面的定义会覆盖前面的，于是 `hotkey()`、`type_text()` 与
 
 ## 17. 当前结果与 artifact 结构（v0.1.0-beta.3）
 
-输入层重构 + 安全审计 4 个 P2 修复后（共 **20** 个用例）：
+v0.2.0（可信创建）新增 7 个用例后共 **27** 个用例：
 
 | 平台 | 用例 | 结果 | 备注 |
 | --- | --- | --- | --- |
-| Linux（Xvfb 1600×1000 + openbox + lavapipe，本地） | 20 | **20 PASS** | `XTestFake*`；`x11grab` 录像 251.2s / 3768 帧（`ffprobe` 可播放）；截图 42 张；双击最大化按已知差异显式跳过 |
-| Windows `windows-latest` | 20 | 待合并后 CI | 复用同一套驱动与判据（`SendInput` 40 B 联合体） |
-| macOS `macos-latest` | 20 | 待合并后 CI | 复用同一套驱动与判据（`CGEventPost` 真实键码） |
+| Linux（Xvfb 1364×1024 + openbox + lavapipe，本地） | 27 | **27 PASS** | `XTestFake*`；`x11grab` 录像 412.4s / 6177 帧（h264，`ffprobe` 可播放）；截图 56 张；双击最大化按已知差异显式跳过 |
+| Windows `windows-latest` | 27 | 待合并后 CI | 复用同一套驱动与判据（`SendInput` 40 B 联合体） |
+| macOS `macos-latest` | 27 | 待合并后 CI | 复用同一套驱动与判据（`CGEventPost` 真实键码） |
 
 beta.2 发布时的基线是 **Windows 19/19、macOS 19/19、Linux 19/19**，常规 CI 11/11 全绿。
 
@@ -344,3 +384,16 @@ artifacts/e2e/
 - `screenshot_errors`：截图各手段的失败原因（为空说明截图链路正常）。
 - `cases[].window` / `cases[].steps`：失败时的窗口几何与逐步日志。
 
+
+
+## 18. v0.2.0 新增用例的判据（可信创建）
+
+| 用例 | 动作（真实键鼠） | 判据 |
+| --- | --- | --- |
+| `create_7z` | Ctrl+N → Alt+7 → 名称/内容/位置 → Enter | 日志 `创建格式切换 format=7z`、`创建压缩包完成 verified=true`、`创建后自检通过`；`7z t` 通过；`7z x` 逐条目名称/大小/SHA256 与源一致；`空目录` 条目存在；0 B 文件为 0 B；`Method = LZMA2`；`Modified ≥ 2020` |
+| `create_7z_encrypted` | Ctrl+N → Alt+7 → Alt+E → 密码/错误确认 → Enter → 修正 → Enter | 第一次出现 `创建参数校验失败 code=CP-04` 且无产物；修正后产物存在、`7z l` 无密码失败/有密码成功、`7z t -p` 通过、日志无明文密码 |
+| `create_zip_aes` | Ctrl+N → Alt+Z → Alt+E → 两次密码 → Enter | `7z l -slt` 含 `AES-256`、`7z t -p` 通过、Python `zipfile.read` 抛异常、日志无明文密码 |
+| `verify_archive_ok` | 打开包 → Ctrl+Shift+T | `快捷键命中 ctrl+shift+t` + `校验通过 entries=<清单文件数>` |
+| `verify_archive_corrupt` | 打开坏 CRC 包 → Ctrl+Shift+T | `校验失败 code=VF-01` 且同一行含 `probe.txt` |
+| `create_cancel` | 启动创建 → Ctrl+Shift+X | `开始创建压缩包` → `任务已取消`；目标目录无成品、无 `.lumen-create-*` |
+| `settings_persist` | GUI 创建 7Z → 等 1.5s → 读文件 → 重启 → Ctrl+N 直接创建 | `settings.json` 字段/权限/无密码；重启日志 `设置已加载`；新包落在上次目录且扩展名 `.7z` |

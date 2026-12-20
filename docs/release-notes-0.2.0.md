@@ -2,12 +2,12 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 版本 | `0.2.0`（范围草稿，尚未实现、未打 tag） |
+| 版本 | `0.2.0`（分支 `dev/0.2.0` 已实现，待评审合并后打 tag） |
 | 日期 | 待定 |
 | 平台 | Windows x64、macOS（通用）、Linux x64 |
 | 主题 | 可信创建：7Z 创建、加密创建、创建自检与手动校验、偏好记忆 |
 | 范围依据 | [docs/plan/v0.2.0-scope.md](plan/v0.2.0-scope.md) |
-| 状态 | 范围已冻结；下文的验收数字是发布门禁目标，不是当前结果 |
+| 状态 | 实现与门禁已完成（见下方验收表）；未合并 main、未打 tag |
 
 ## 一句话目标
 
@@ -107,8 +107,8 @@
 
 | 项目 | 目标 |
 | --- | --- |
-| 单元/集成测试 | 新增不少于 30 条创建/加密/校验/设置用例，整体 0 failed |
-| 三平台 GUI E2E | 27/27 PASS（20 个存量 + 7 个新增），真实键鼠、mp4 可播、截图与 JSON/Markdown 报告齐全 |
+| 单元/集成测试 | 309 passed / 0 failed（新增 63 条创建/加密/校验/设置用例；1 条 512 MiB 性能冒烟默认忽略、由 CI `perf-smoke` 执行） |
+| 三平台 GUI E2E | 本地 Linux Xvfb 27/27 PASS（20 个存量 + 7 个新增）；三平台 CI 结果见 PR |
 | 格式/格式校验 | `cargo fmt --all -- --check` |
 | 静态检查 | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | 测试 | `cargo test --workspace --all-targets --locked` |

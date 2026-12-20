@@ -101,6 +101,20 @@ jobs:
           shared-key: lumen-${{ matrix.os }}
       - run: cargo build --workspace --release --locked
 
+  perf-smoke:
+    name: perf-smoke (7z 512 MiB / 内存上界)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-perf
+      # PC-01：512 MiB 输入创建 7Z，断言峰值 RSS ≤ 384 MiB。
+      # debug 构建的耗时不代表发布性能，所以固定 release。
+      - run: cargo test --release -p lumen-archive --test perf_smoke --locked -- --ignored --nocapture
+
   deny:
     name: deny (licenses / advisories)
     runs-on: ubuntu-latest

@@ -25,7 +25,8 @@ jobs:
   gui-e2e:
     name: gui-e2e (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # 27 个用例（v0.2.0 新增 7 个）；单项超时 20–45s，留足构建与录像合成时间。
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

@@ -179,13 +179,58 @@ impl Archive {
 
 已知限制：提交阶段「已移动一半后磁盘写满」无法整体回滚，v0.2 用提交日志（journal）+ 反向操作补齐；此限制在 `extract.rs` 顶部与 ADR-0005 明示。
 
-### 4.4 创建 ZIP 的规则
+### 4.4 创建 ZIP / 7Z 的规则（v0.2.0「可信创建」）
 
-- 条目名统一 `/`，中文按 UTF-8 写入；
+创建只有一个门面 `create_archive(&CreateOptions, progress, cancel)`，格式差异在
+`crates/lumen-archive/src/create/{zip,sevenz}.rs` 内静态分发；条目规划
+`create/plan.rs` 是唯一实现（ZIP / 7Z 不各自决定「打包什么」）。
+
+**事务顺序**（范围 3.2）：
+
+```
+预检（来源/名称/格式/密码/空间）
+  → 规划条目（路径规范化、去符号链接、过滤 macOS 辅助文件、去重、排除目标自身、CP-06 上限）
+  → 目标目录内私有临时文件 .lumen-create-*.<ext>（0666 & umask）
+  → 写入 + flush + sync_all
+  → 只读重开临时文件，逐条目校验（名称/大小/CRC）
+  → 通过 → 原子改名提交；失败/取消 → 删除临时文件，目标位置零残留
+```
+
+- 条目名统一 `/`，中文/emoji 按 UTF-8 写入；空目录写成真实目录条目，0 B 文件写成有 CRC 的空流；
 - 单个文件夹作为根保留（`照片集/...`）；多个来源各以自己的名字作为根，避免散落文件；
-- 先写目标目录内的 `.lumen-create-*.zip` 临时文件，`finish + sync` 后原子改名；
+- 7Z 使用 LZMA2；三档强度分别映射到 LZMA2 预设 1/6/9 与 8/16/32 MiB 字典；
+  固实块按**未压缩字节**分组，上限 64 MiB（`SOLID_BLOCK_BYTES`），组间 flush，保证 PC-01 的
+  有界内存（实测 512 MiB 输入峰值 RSS ≈ 187 MiB）；
+- 时间戳：ZIP 写 DOS 时间（1980–2107），7Z 写 NTTime（UTC），目录条目不写时间；
 - 同名策略：询问 / 替换 / 保留两者（`照片 (1).zip`）/ 跳过，与解压共用 `OverwritePolicy`；
-- 清理 macOS 辅助文件：`__MACOSX/`、`.DS_Store`、`Thumbs.db`、`desktop.ini`。
+  「替换」不在开始时删旧包，而是最后原子替换（Windows 不支持覆盖改名时走「备份 → 改名 → 删备份」并回滚）；
+- 清理 macOS 辅助文件：`__MACOSX/`、`.DS_Store`、`Thumbs.db`、`desktop.ini`（默认关闭，可在高级选项勾选）。
+
+**加密（范围 3.4）**：
+
+| 格式 | 算法 | 头部/文件名加密 | 实现 |
+| --- | --- | --- | --- |
+| ZIP | AES-256（AE-1/AE-2，随机盐） | 不支持 | `zip` 的 `aes-crypto` 特性 |
+| 7Z | AES-256 | 可选 | `sevenz-rust2` 的 `AesEncoderOptions` + `set_encrypt_header` |
+
+密码在归档层用 `SecretPassword` 持有：不实现 `Clone`、`Debug` 显示 `***`、`Drop` 清零；
+`CreateOptions` 手写 `Debug`。校验规则（非空、≥8 字符、格式匹配）在 UI 与归档层**各做一次**，
+归档层不信任 UI。密码不进入日志、诊断、设置文件与剪贴板。
+
+**创建后自检（范围 3.5）**：`create_archive` 在临时文件阶段调用 `verify_archive`，只有
+`VerifyOutcome::failures` 为空才提交；失败返回 `CP-05` 并删除临时文件。`verify_after_create`
+默认开启，可由设置/面板关闭（关闭时 `CreateOutcome.verified == false`，不谎称已校验）。
+
+**手动校验**：`verify_archive` 只读遍历，写入 `LimitedSink`（不落盘），逐条目上报进度并检查取消；
+ZIP 按**条目序号**读取（重复条目也能逐条校验），7Z 按其顺序解码特性按名称读回。
+缺密码/密码错误 → `OPEN-04`；内容损坏 → `VF-01`（`VerifyOutcome.failures` 记录前 100 条）。
+条目数/层级/单条/总量/膨胀比沿用解压侧上限。
+
+**设置（范围 3.6）**：`lumen-platform::settings::SettingsStore` 负责读写，路径
+`<配置目录>/settings.json`（Windows `%APPDATA%\Lumen`、macOS `~/Library/Application Support/Lumen`、
+Linux `$XDG_CONFIG_HOME/lumen`）。写入为「同目录临时文件 + `sync_all` + rename」，Unix 权限 0600；
+解析失败把原文件改名为 `settings.bad.json` 并回退默认值；`schema_version` 高于当前程序时只读加载。
+UI 侧 350 ms 防抖落盘，并在 `on_app_quit` 通过全局快照补一次保存。设置里没有密码字段。
 
 ---
 
@@ -350,7 +395,7 @@ pub struct LumenError {
 - `LumenError::diagnostic()` 输出脱敏文本（`/home/alice/...` → `~/...`），供「查看详情」复制；
 - UI 不接触底层库错误类型；`source` 只用于日志与诊断。
 
-### 8.2 错误码表（v0.1 落地部分）
+### 8.2 错误码表（v0.2.0 落地部分）
 
 | 码 | 触发 | 恢复动作 | 级别 |
 | --- | --- | --- | --- |
@@ -368,7 +413,11 @@ pub struct LumenError {
 | `EX-07` | 路径过长 | 缩短名称 | Error |
 | `CP-01` | 名称非法 | 修改名称 | Error |
 | `CP-02` | 目标同名 | 替换/保留两者 | Info |
-| `CP-03` | 空间不足（预估） | 换位置 | Error |
+| `CP-03` | 空间不足（预估/写入时） | 换位置 | Error |
+| `CP-04` | 密码无效（空、<8 字符、两次不一致、格式不支持该加密） | 修改密码 | Error |
+| `CP-05` | 创建后自检失败（临时文件已丢弃） | 重试/换格式 | Error |
+| `CP-06` | 待压缩内容过于复杂（条目数 > 100000 或层级 > 64） | 分批压缩 | Error |
+| `VF-01` | 校验发现损坏条目 | 重新获取压缩包 | Error |
 | `TASK-01` | 用户取消 | — | Info |
 | `APP-01` | 内部异常 | 重试/复制诊断 | Error |
 

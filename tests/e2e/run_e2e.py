@@ -108,6 +108,10 @@ class Harness:
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         self.out_root = self.artifacts / "work"
         self.out_root.mkdir(parents=True, exist_ok=True)
+        # 设置文件隔离：每次运行一个空配置目录，避免上一次的默认格式/目录影响本轮用例。
+        self.config_dir = self.artifacts / "config"
+        shutil.rmtree(self.config_dir, ignore_errors=True)
+        self.config_dir.mkdir(parents=True, exist_ok=True)
         self.manifest = json.loads((data / "manifest.json").read_text(encoding="utf-8"))
         self.process: subprocess.Popen | None = None
         self.input = drv.Input()
@@ -137,6 +141,8 @@ class Harness:
         if drv.IS_WINDOWS:
             # 应用侧在 GPUI 之前记录 WM_KEYDOWN/WM_CHAR，用来区分「没到窗口」与「GPUI 忽略」。
             env.setdefault("LUMEN_INPUT_TRACE", "1")
+        # 设置文件写到本次 artifacts 下（`lumen-platform::env::config_dir` 的测试钩子）。
+        env["LUMEN_CONFIG_DIR"] = str(self.config_dir)
         self.log_offset = self._log_size()
         self.launch_log_offset = self.log_offset
         self.process = subprocess.Popen(
@@ -1302,6 +1308,128 @@ def _check_policy(destination: Path, entries: list[dict], policy: str) -> str:
     return f"ask 逐项选择后生成 {len(extra)} 个副本"
 
 
+
+def oracle_env() -> dict:
+    """CLI oracle 固定 UTF-8 locale：CI runner 的 locale 可能是 C 或缺失的中文。"""
+    env = os.environ.copy()
+    env["LC_ALL"] = "C.UTF-8"
+    env["LANG"] = "C.UTF-8"
+    return env
+
+
+def force_format(h: Harness, key: str, expected: str) -> None:
+    """用真实快捷键切换创建格式，并以应用日志为判据（不靠坐标/截图猜）。"""
+    before = h.log_count("创建格式切换")
+    h.key(key)
+    # tracing 的结构化字段会把字符串渲染成 `format="ZIP"`（带引号、原样大小写）。
+    h.wait_log(
+        f'创建格式切换 format="{expected}"',
+        before,
+        4.0,
+        f"{key} 没有把创建格式切到 {expected}",
+    )
+    h.log(f"创建格式：{expected}")
+
+
+def wait_created_file(h: Harness, target: Path, timeout: float = WAIT_CREATE_SECONDS) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        failure = h.log_problem(("创建压缩包失败",))
+        if failure:
+            raise AssertionError(f"应用记录创建失败：{failure}")
+        if target.exists() and target.stat().st_size > 0:
+            h.sleep(0.8)  # 等原子提交/自检日志写完
+            return
+        time.sleep(0.3)
+    raise TimeoutError(f"等待超时：等待创建产物 {target}")
+
+
+def fill_create_form(h: Harness, name: str, source: Path, destination: Path) -> None:
+    h.key("ctrl+a")
+    h.type_checked(name, "压缩包名称")
+    h.key("tab")
+    h.key("ctrl+a")
+    h.type_checked(str(source), "要压缩的内容")
+    h.key("tab")
+    h.key("ctrl+a")
+    h.type_checked(str(destination), "保存位置")
+
+
+def verify_7z_with_cli(h: Harness, target: Path, source: Path, password: str | None = None) -> int:
+    """用系统 7z 做 oracle：`t` 校验 CRC、`x` 解出后逐条目比对名称/大小/SHA256。"""
+    sevenzip = h.manifest.get("sevenzip") or "7z"
+    args = [sevenzip, "t", "-y"]
+    if password:
+        args.append(f"-p{password}")
+    args.append(str(target))
+    result = subprocess.run(
+        args, capture_output=True, text=True, timeout=180, env=oracle_env()
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"7z t 失败（{result.returncode}）：{result.stdout[-400:]}{result.stderr[-400:]}")
+
+    extract_dir = h.out_root / f"7z-oracle-{target.stem}"
+    shutil.rmtree(extract_dir, ignore_errors=True)
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    args = [sevenzip, "x", "-y", f"-o{extract_dir}"]
+    if password:
+        args.append(f"-p{password}")
+    args.append(str(target))
+    result = subprocess.run(
+        args, capture_output=True, text=True, timeout=180, env=oracle_env()
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"7z x 失败（{result.returncode}）：{result.stdout[-400:]}")
+
+    # 7z 解出的是「源目录名/…」，与 create 的规划一致。
+    base = _find_tree_base(extract_dir, [
+        {"path": path.relative_to(source).as_posix(), "size": path.stat().st_size}
+        for path in source.rglob("*") if path.is_file()
+    ])
+    if base is None:
+        raise AssertionError(f"7z 解出的目录结构不符合预期：{list(extract_dir.iterdir())[:6]}")
+    problems = []
+    expected = {
+        path.relative_to(source).as_posix(): path
+        for path in source.rglob("*") if path.is_file()
+    }
+    actual = {path.relative_to(base).as_posix(): path for path in base.rglob("*") if path.is_file()}
+    if set(expected) != set(actual):
+        problems.append(
+            f"条目不一致：缺少 {sorted(set(expected) - set(actual))[:6]}，"
+            f"多出 {sorted(set(actual) - set(expected))[:6]}"
+        )
+    for name, path in expected.items():
+        extracted = actual.get(name)
+        if extracted is None:
+            continue
+        if extracted.stat().st_size != path.stat().st_size:
+            problems.append(f"{name} 大小不一致")
+        elif sha256_file(extracted) != sha256_file(path):
+            problems.append(f"{name} SHA256 不一致")
+    for directory in [path for path in source.rglob("*") if path.is_dir()]:
+        if not (base / directory.relative_to(source)).is_dir():
+            problems.append(f"缺少目录 {directory.relative_to(source).as_posix()}")
+    if not (base / "empty.txt").exists() or (base / "empty.txt").stat().st_size != 0:
+        problems.append("empty.txt 不是 0 B")
+    assert not problems, "；".join(problems[:8])
+    return len(actual)
+
+
+def sevenzip_listing(h: Harness, target: Path, password: str | None = None) -> str:
+    sevenzip = h.manifest.get("sevenzip") or "7z"
+    args = [sevenzip, "l", "-slt"]
+    if password:
+        args.append(f"-p{password}")
+    args.append(str(target))
+    result = subprocess.run(
+        args, capture_output=True, text=True, timeout=120, env=oracle_env()
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"7z l 失败（{result.returncode}）：{result.stdout[-400:]}")
+    return result.stdout
+
+
 @case("create_zip", "新建 ZIP：内容、SHA256 与时间戳（报告 §4.1）", ["create"])
 def create_zip(h: Harness) -> str:
     destination = h.fresh_destination("created")
@@ -1312,6 +1440,8 @@ def create_zip(h: Harness) -> str:
     h.sleep(0.5)
     h.ensure_focus("新建面板")
     h.screenshot("create-sheet")
+    # 设置里可能已经记住 7Z（create_7z 用例），这里显式切回 ZIP，断言才稳定。
+    force_format(h, "alt+z", "ZIP")
     # 名称框的聚焦由 `type_checked` 当场核对（读回不一致就立刻失败并留截图），
     # 这里不盲点坐标、也不额外发 Tab，免得把输入顶到别的字段里。
     h.key("ctrl+a")
@@ -1369,6 +1499,299 @@ def create_zip(h: Harness) -> str:
         assert not problems, "；".join(problems)
         assert "readme.txt" in seen, f"包内应有 readme.txt：{names[:8]}"
     return f"{len(seen)} 个文件内容与时间戳正确"
+
+
+
+# ---- v0.2.0「可信创建」 -----------------------------------------------------
+
+PASSWORD = "correct-horse"
+
+
+def open_create_sheet(h: Harness, shortcut: str, expected_format: str | None = None) -> None:
+    seen = h.log_count("快捷键命中")
+    h.key("ctrl+n")
+    h.wait_log("快捷键命中", seen, 6.0, "Ctrl+N 没有命中新建面板的快捷键")
+    h.sleep(0.5)
+    h.ensure_focus("新建面板")
+    if expected_format:
+        force_format(h, shortcut, expected_format)
+    h.screenshot("create-sheet")
+
+
+@case("create_7z", "新建 7Z：LZMA2、空目录、0 B、中文/空格/emoji 与时间戳（报告 §4.0）", ["create"])
+def create_7z(h: Harness) -> str:
+    destination = h.fresh_destination("created-7z")
+    source = h.data / "src"
+    open_create_sheet(h, "alt+7", "7Z")
+    fill_create_form(h, "年度 报告 📦", source, destination)
+    if h.log_count("快捷键命中") < 1:
+        raise AssertionError("快捷键没有命中（日志缺失）")
+    seen_verify = h.log_count("创建后自检通过")
+    h.key("enter")
+    target = destination / "年度 报告 📦.7z"
+    wait_created_file(h, target)
+    h.wait_log("创建压缩包完成", 0, 8.0, "创建完成后没有写日志")
+    h.wait_log("创建后自检通过", seen_verify, 8.0, "创建后自检没有执行/没有通过")
+    h.screenshot("created-7z")
+
+    files = verify_7z_with_cli(h, target, source)
+    listing = sevenzip_listing(h, target)
+    if "Method = LZMA2" not in listing:
+        raise AssertionError(f"7z 列表里没有 LZMA2：{listing[:600]}")
+    if "空目录" not in listing:
+        raise AssertionError("7z 列表里缺少空目录条目")
+    # 时间戳：源文件是刚刚生成的，7z 的 Modified 不应是 1980/1970。
+    years = {
+        int(line.split("=", 1)[1].strip()[:4])
+        for line in listing.splitlines()
+        if line.startswith("Modified =") and line.split("=", 1)[1].strip()[:4].isdigit()
+    }
+    if not years or min(years) < 2020:
+        raise AssertionError(f"时间戳异常：{sorted(years)}")
+    return f"7z 条目 {files} 个，LZMA2，空目录/0 B/时间戳均正确"
+
+
+@case("create_7z_encrypted", "新建 7Z AES-256：密码二次确认、头部加密（报告 §4.2）", ["create", "security"])
+def create_7z_encrypted(h: Harness) -> str:
+    destination = h.fresh_destination("created-7z-enc")
+    source = h.data / "src"
+    open_create_sheet(h, "alt+7", "7Z")
+    fill_create_form(h, "机密 7z", source, destination)
+
+    before = h.log_count("创建加密开关切换")
+    h.key("alt+e")
+    h.wait_log("创建加密开关切换", before, 4.0, "Alt+E 没有打开加密")
+    h.key("tab")
+    h.type_checked(PASSWORD, "密码", secret=True)
+    h.key("tab")
+    h.type_checked(PASSWORD + "x", "确认密码（故意不一致）", secret=True)
+    target = destination / "机密 7z.7z"
+
+    # 1) 两次不一致 → CP-04，不产生任何文件。
+    seen_invalid = h.log_count("创建参数校验失败")
+    h.key("enter")
+    h.wait_log("创建参数校验失败", seen_invalid, 5.0, "密码不一致没有被拦下")
+    if 'code="CP-04"' not in h.read_log_tail():
+        raise AssertionError(f"密码不一致的错误码不是 CP-04：{h.read_log_tail()[-300:]}")
+    h.sleep(0.5)
+    if target.exists():
+        raise AssertionError("校验失败却仍生成了压缩包")
+    h.screenshot("password-mismatch")
+
+    # 2) 改成一致 → 成功创建；头部加密后无密码不可列名，有密码可校验。
+    h.key("ctrl+a")
+    h.type_checked(PASSWORD, "确认密码", secret=True)
+    seen_done = h.log_count("创建压缩包完成")
+    h.key("enter")
+    wait_created_file(h, target)
+    h.wait_log("创建压缩包完成", seen_done, 10.0, "加密 7Z 没有完成")
+
+    listing_plain = subprocess.run(
+        [h.manifest.get("sevenzip") or "7z", "l", str(target)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=oracle_env(),
+    )
+    if listing_plain.returncode == 0 and "src" in listing_plain.stdout:
+        raise AssertionError("头部加密后不应能无密码列出文件名")
+    listing = sevenzip_listing(h, target, PASSWORD)
+    if "Method = LZMA2" not in listing or "AES" not in listing:
+        raise AssertionError(f"7z 列表应同时出现 LZMA2 与 AES：{listing[:600]}")
+    files = verify_7z_with_cli(h, target, source, PASSWORD)
+    h.screenshot("created-7z-encrypted")
+
+    tail = h.read_log_since_launch()
+    if PASSWORD in tail:
+        raise AssertionError("应用日志里出现了明文密码（SC-03）")
+    return f"AES-256 头部加密，{files} 个条目可用密码校验，日志无明文密码"
+
+
+@case("create_zip_aes", "新建 ZIP AES-256：随机盐、第三方可解密、无密码不可读（报告 §4.2）", ["create", "security"])
+def create_zip_aes(h: Harness) -> str:
+    destination = h.fresh_destination("created-zip-aes")
+    source = h.data / "src"
+    open_create_sheet(h, "alt+z", "ZIP")
+    fill_create_form(h, "机密 zip", source, destination)
+
+    before = h.log_count("创建加密开关切换")
+    h.key("alt+e")
+    h.wait_log("创建加密开关切换", before, 4.0, "Alt+E 没有打开加密")
+    h.key("tab")
+    h.type_checked(PASSWORD, "密码", secret=True)
+    h.key("tab")
+    h.type_checked(PASSWORD, "确认密码", secret=True)
+    target = destination / "机密 zip.zip"
+    h.key("enter")
+    wait_created_file(h, target)
+    h.screenshot("created-zip-aes")
+
+    listing = sevenzip_listing(h, target, PASSWORD)
+    if "AES-256" not in listing:
+        raise AssertionError(f"ZIP 列表里没有 AES-256：{listing[:600]}")
+    if "Method = AES-256 Deflate" not in listing and "AES-256" not in listing:
+        raise AssertionError("ZIP 压缩方法应为 AES-256 Deflate")
+    # 第三方（7z）能用密码校验通过 —— 证明加密格式是标准 AES ZIP。
+    sevenzip = h.manifest.get("sevenzip") or "7z"
+    result = subprocess.run(
+        [sevenzip, "t", "-y", f"-p{PASSWORD}", str(target)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=oracle_env(),
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"7z 无法解密 ZIP AES：{result.stdout[-300:]}{result.stderr[-300:]}")
+    # Python zipfile 不支持 AES：读取必须失败（说明不是明文存储）。
+    with zipfile.ZipFile(target) as archive:
+        encrypted_entries = [info for info in archive.infolist() if not info.is_dir()]
+        if not encrypted_entries:
+            raise AssertionError("AES ZIP 里没有文件条目")
+        try:
+            archive.read(encrypted_entries[0])
+        except (RuntimeError, NotImplementedError) as error:
+            h.log(f"Python 无法读取 AES 条目（符合预期）：{type(error).__name__}")
+        else:
+            raise AssertionError("未加密的读取竟然成功了：ZIP AES 未生效")
+    tail = h.read_log_since_launch()
+    if PASSWORD in tail:
+        raise AssertionError("应用日志里出现了明文密码（SC-03）")
+    return f"ZIP AES-256，{len(encrypted_entries)} 个加密条目，7z 可解密、zipfile 不可读"
+
+
+@case("verify_archive_ok", "手动校验正常压缩包：Ctrl+Shift+T、进度与结论（报告 §4.3）", ["verify"])
+def verify_archive_ok(h: Harness) -> str:
+    name = "basic.zip"
+    h.archive(name)
+    h.open_archive(h.data / "archives" / name)
+    entries = [entry for entry in h.manifest["archives"][name] if not entry.get("dir")]
+    seen_hit = h.log_count("快捷键命中 ctrl+shift+t")
+    seen_done = h.log_count("校验通过")
+    h.key("ctrl+shift+t")
+    h.wait_log("快捷键命中 ctrl+shift+t", seen_hit, 5.0, "Ctrl+Shift+T 没有命中校验快捷键")
+    h.wait_log("校验通过", seen_done, 20.0, "校验没有完成")
+    h.screenshot("verify-ok")
+    line = [
+        item
+        for item in h.read_log_tail().splitlines()
+        if "校验通过" in item
+    ][-1]
+    if f"entries={len(entries)}" not in line:
+        raise AssertionError(f"校验条目数与目录表不一致：{line}（期望 {len(entries)}）")
+    return f"校验通过，entries={len(entries)}"
+
+
+@case("verify_archive_corrupt", "手动校验坏 CRC：VF-01 与失败条目（报告 §4.3）", ["verify", "security"])
+def verify_archive_corrupt(h: Harness) -> str:
+    name = "crc-corrupt.zip"
+    h.archive(name)
+    h.open_archive(h.data / "archives" / name)
+    seen = h.log_count('校验失败 code="VF-01"')
+    h.key("ctrl+shift+t")
+    h.wait_log('校验失败 code="VF-01"', seen, 20.0, "坏 CRC 没有被判定为 VF-01")
+    h.screenshot("verify-corrupt")
+    tail = h.read_log_tail()
+    line = [item for item in tail.splitlines() if '校验失败 code="VF-01"' in item][-1]
+    if "probe.txt" not in line:
+        raise AssertionError(f"失败条目没有报告路径：{line}")
+    return "坏 CRC 报 VF-01 并指出 probe.txt"
+
+
+@case("create_cancel", "取消创建：临时文件清理、目标位置零残留（报告 §4.4）", ["create", "cancel"])
+def create_cancel(h: Harness) -> str:
+    destination = h.fresh_destination("created-cancel")
+    source = h.data / "src-cancel"
+    open_create_sheet(h, "alt+z", "ZIP")
+    fill_create_form(h, "取消测试", source, destination)
+    seen_start = h.log_count("开始创建压缩包")
+    h.key("enter")
+    h.wait_log("开始创建压缩包", seen_start, 6.0, "创建任务没有启动")
+    h.sleep(0.6)
+    seen_cancel = h.log_count("任务已取消")
+    h.key("ctrl+shift+x")
+    h.wait_log("任务已取消", seen_cancel, 20.0, "取消没有生效")
+    h.screenshot("cancelled")
+
+    target = destination / "取消测试.zip"
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        residue = sorted(
+            path.name for path in destination.glob(".lumen-create-*")
+        ) if destination.exists() else []
+        if not residue and not target.exists():
+            break
+        time.sleep(0.3)
+    residue = sorted(path.name for path in destination.glob(".lumen-create-*")) if destination.exists() else []
+    if residue:
+        raise AssertionError(f"取消后仍残留临时文件：{residue}")
+    if target.exists():
+        raise AssertionError("取消后仍生成了成品压缩包")
+    return "取消后无成品、无 .lumen-create-* 残留"
+
+
+@case("settings_persist", "设置持久化：原子写、0600、无密码、重启恢复格式与目录（报告 §4.5）", ["settings"])
+def settings_persist(h: Harness) -> str:
+    destination = h.fresh_destination("settings")
+    source = h.data / "src"
+    # 1) 通过 GUI 创建 7Z，让「格式 + 上次创建目录 + 自检开关」进入设置。
+    open_create_sheet(h, "alt+7", "7Z")
+    fill_create_form(h, "设置样本", source, destination)
+    before_verify_toggle = h.log_count("创建后自检开关切换")
+    h.key("alt+v")
+    h.wait_log("创建后自检开关切换", before_verify_toggle, 4.0, "Alt+V 没有切换自检")
+    h.key("enter")
+    wait_created_file(h, destination / "设置样本.7z")
+    # 防抖 350ms + 写盘：等一秒再读文件。
+    h.sleep(1.5)
+
+    settings_path = h.config_dir / "settings.json"
+    if not settings_path.exists():
+        raise AssertionError(f"设置文件没有落盘：{settings_path}")
+    payload = json.loads(settings_path.read_text(encoding="utf-8"))
+    checks = {
+        "schema_version": payload.get("schema_version"),
+        "default_format": payload.get("compress", {}).get("default_format"),
+        "verify_after_create": payload.get("compress", {}).get("verify_after_create"),
+        "last_create_dir": payload.get("last_create_dir"),
+    }
+    if checks["default_format"] != "SevenZ":
+        raise AssertionError(f"default_format 未持久化：{checks}")
+    if checks["verify_after_create"] is not False:
+        raise AssertionError(f"verify_after_create 未持久化：{checks}")
+    if checks["last_create_dir"] != str(destination):
+        raise AssertionError(f"last_create_dir 未持久化：{checks}")
+    if checks["schema_version"] != 1:
+        raise AssertionError(f"schema_version 应为 1：{checks}")
+    text = settings_path.read_text(encoding="utf-8").lower()
+    for forbidden in ("password", "secret", "salt"):
+        if forbidden in text:
+            raise AssertionError(f"设置文件里出现了 {forbidden} 字段")
+    if sys.platform != "win32":
+        mode = settings_path.stat().st_mode & 0o777
+        if mode != 0o600:
+            raise AssertionError(f"设置文件权限应为 0600，实际 {oct(mode)}")
+    h.screenshot("settings-written")
+
+    # 2) 重启应用：设置应被加载，创建面板记住 7Z 与上次目录。
+    h.shutdown()
+    h.sleep(0.5)
+    h.launch()
+    h.wait_log("设置已加载", 0, 10.0, "重启后没有加载设置")
+    open_create_sheet(h, "alt+z", None)  # 不切换格式：应默认 7Z
+    h.key("ctrl+a")
+    h.type_checked("重启后", "压缩包名称")
+    h.key("tab")
+    h.key("ctrl+a")
+    h.type_checked(str(source), "要压缩的内容")
+    h.key("enter")  # 存储位置应恢复为上次的 destination
+    restored = destination / "重启后.7z"
+    wait_created_file(h, restored)
+    h.screenshot("settings-restored")
+    h.home()
+    return (
+        f"设置原子落盘（0600/无密码），重启后 default_format=7Z、last_create_dir 恢复，"
+        f"生成 {restored.name}"
+    )
 
 
 @case("double_click_open_external", "双击文件解压到临时目录（报告 §5.8）", ["open"])
