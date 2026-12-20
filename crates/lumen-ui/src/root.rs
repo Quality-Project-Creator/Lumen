@@ -1688,6 +1688,9 @@ impl LumenApp {
         for field in [
             Field::PasswordPrompt,
             Field::ExtractPassword,
+            // 创建面板的两份密码同样要封存：漏掉它们会让明文一直留在输入组件里（P1）。
+            Field::CreatePassword,
+            Field::CreatePasswordConfirm,
             Field::PreviewPassword,
         ] {
             let focused = self.focus_for(field).is_focused(window);
@@ -1696,11 +1699,20 @@ impl LumenApp {
                 .field_text(field)
                 .map(|text| text.chars().count());
             let input = self.inputs.get(field).clone();
-            input.update(cx, |input, _| {
-                if focused && len.is_some() {
-                    input.unseal_secret();
-                } else if !input.is_sealed() || input.sealed_len() != len.unwrap_or(0) {
-                    input.seal_secret(len);
+            input.update(cx, |input, _| match len {
+                // 字段已不存在（面板关闭/切到别的面板）：直接清空组件缓冲，不留明文。
+                None => {
+                    if !input.text().is_empty() {
+                        input.set_text("");
+                    } else if !input.is_sealed() {
+                        input.seal_secret(None);
+                    }
+                }
+                Some(_) if focused => input.unseal_secret(),
+                Some(len) => {
+                    if !input.is_sealed() || input.sealed_len() != len {
+                        input.seal_secret(Some(len));
+                    }
                 }
             });
         }

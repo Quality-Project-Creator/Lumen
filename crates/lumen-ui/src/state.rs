@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use lumen_archive::{
     Archive, CancelToken, CreateOptions, CreateOutcome, EncryptionOptions, ExtractOptions,
-    ExtractOutcome, VerifyOptions, VerifyOutcome,
+    ExtractOutcome, SecretPassword, VerifyOptions, VerifyOutcome,
 };
 use lumen_core::settings::CompressSettings;
 use lumen_core::{
@@ -1648,7 +1648,7 @@ impl AppState {
         let password = if request.password.is_empty() {
             None
         } else {
-            Some(std::mem::take(&mut request.password))
+            Some(SecretPassword::new(std::mem::take(&mut request.password)))
         };
         VerifyOptions::new(password)
     }
@@ -1790,6 +1790,12 @@ impl AppState {
     }
 
     pub fn close_sheet(&mut self) {
+        // 密码只活在面板里：关闭时先覆盖缓冲区再丢弃，不留在堆上（LS-09）。
+        if let Some(Sheet::Create(mut form)) = self.sheet.take() {
+            lumen_core::wipe_secret(&mut form.password);
+            lumen_core::wipe_secret(&mut form.password_confirm);
+            drop(form);
+        }
         self.sheet = None;
     }
 
@@ -2785,7 +2791,13 @@ mod tests {
             password: "correct-horse".to_string(),
         };
         let options = AppState::verify_options(&mut request);
-        assert_eq!(options.password.as_deref(), Some("correct-horse"));
+        let debug = format!("{options:?}");
+        assert!(debug.contains("***"), "密码必须打码：{debug}");
+        assert!(
+            !debug.contains("correct-horse"),
+            "密码不得出现在 Debug：{debug}"
+        );
+        assert!(options.password.is_some());
         assert!(request.password.is_empty(), "取走后不应留下副本");
 
         let mut empty = VerifyRequest {
