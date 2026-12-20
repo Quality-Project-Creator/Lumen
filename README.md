@@ -10,10 +10,10 @@
 - 技术栈：Rust + GPUI
 - 原则：不重复造轮子（压缩/解压复用成熟 crate）、本地优先、安全默认、完全免费
 
-> 当前状态：**v0.2.0**（2026-12-20 发布，主题「可信创建」）。本版新增 7Z 创建（LZMA2）、
-> ZIP / 7Z AES-256 加密创建、创建后自检与手动校验、创建/解压偏好持久化；
-> GUI E2E 用例增至 27 个，Windows / macOS / Linux 三平台均 27/27 通过。
-> 变更记录见 [CHANGELOG.md](CHANGELOG.md)，本版发布说明见 [docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md)。
+> 当前状态：**v0.2.1**（2026-12-20 发布，主题「打包与图标」）。本版把应用图标真正嵌进三平台产物，
+> 并新增 Windows NSIS 安装程序、Linux AppImage、macOS dmg；功能与 v0.2.0 一致。
+> 变更记录见 [CHANGELOG.md](CHANGELOG.md)，本版发布说明见 [docs/release-notes-v0.2.1.md](docs/release-notes-v0.2.1.md)，
+> 打包方式见 [docs/packaging.md](docs/packaging.md)。
 
 ## 界面
 
@@ -35,6 +35,20 @@ cargo run -p lumen -- 照片集.zip   # 打开一个压缩包
 cargo run -p lumen                # 空窗口
 ```
 
+## 下载与安装
+
+| 平台 | 安装包（推荐） | 便携版 |
+| --- | --- | --- |
+| Windows x64 | `lumen-windows-x64-setup-v0.2.1.exe`（NSIS） | `lumen-windows-x64-v0.2.1.zip` |
+| macOS（Apple Silicon） | `lumen-macos-v0.2.1.dmg` | `lumen-macos-v0.2.1.tar.gz`（含 `Lumen.app`） |
+| Linux x64 | `lumen-linux-x64-v0.2.1.AppImage` | `lumen-linux-x64-v0.2.1.tar.gz` |
+
+- **安装包**会写入系统集成：快捷方式、卸载项；Windows 安装时可选把 Lumen 加入
+  `.zip/.7z/.tar` 等文件的「打开方式」（只写 `OpenWithProgids`，不修改默认程序）。
+- **便携版**不碰注册表与系统目录：解压即用，Linux `chmod +x` 后直接运行。
+- 发布附件里的 `SHA256SUMS.txt` 共 6 行（3 平台 × 安装包/便携版）。macOS 只是 ad-hoc 签名、
+  未公证，首次打开需在「隐私与安全性」里放行；Windows 安装包未签名，SmartScreen 可能提示未知发布者。
+
 ## 构建
 
 工具链：Rust 1.85+（`rust-toolchain.toml` 固定为 stable + rustfmt/clippy）。
@@ -46,7 +60,10 @@ cargo run -p lumen                # 空窗口
 | Windows | MSVC Build Tools（含 “Desktop development with C++”） | `cargo build --release -p lumen --locked` → `target\release\lumen.exe` |
 
 三平台 CI 会自动安装依赖并跑 fmt / clippy / test / build；发布产物由 `.github/workflows/release.yml`
-在 `v*` tag 上打包（Linux `.tar.gz`、macOS `.app` 的 `.tar.gz`、Windows `.zip` + `SHA256SUMS.txt`）。
+在 `v*` tag 上构建：Windows（NSIS 安装程序 + 便携 zip）、Linux（AppImage + 便携 tar.gz）、
+macOS（dmg + `.app` 的 tar.gz），每个平台都带可失败的图标/打包断言，最后合并成 6 行 `SHA256SUMS.txt`。
+UPX 只压 Windows / Linux 主程序（固定 5.3.1），macOS 不用 UPX；细节与本地复现见
+[docs/packaging.md](docs/packaging.md)。
 
 ## 已知限制
 
@@ -65,8 +82,10 @@ cargo run -p lumen                # 空窗口
 | ZIP AES 兼容性 | Windows 资源管理器与部分旧工具不能直接打开 AES ZIP | 改用 7Z 或 7-Zip / WinRAR |
 | 7Z 加密 KDF 为 2^19 | 第三方工具解密单包会多几十毫秒，与 7-Zip 默认一致 | 无（对齐 7-Zip 默认） |
 | 输入框单字段上限 4096 字符（LS-B3-03） | 粘贴更长内容会被截断到 4096，不提示 | 观察反馈 |
-| 设置页、系统右键、文件关联、深色模式、多语言 | 规格中标注 v0.2+ | 按版本列车后续安排 |
-| 未签名、无安装器 | macOS 需在隐私与安全性里放行 | 后续版本 |
+| 设置页、系统右键、文件关联、深色模式、多语言 | 规格中标注 v0.2+；v0.2.1 只做了 Windows 安装器里的可选「打开方式」 | 按版本列车后续安排 |
+| Windows 安装包未签名 | SmartScreen 可能提示「未知发布者」 | 后续版本 |
+| macOS 未公证（仅 ad-hoc 签名） | 首次打开需在「隐私与安全性」里放行 | 后续版本 |
+| UPX 压缩主程序 | 个别杀软可能对 UPX 误报；macOS 不用 UPX | 介意时用源码构建 |
 
 完整清单见 [docs/architecture.md](docs/architecture.md) 第 13 章。
 
@@ -91,8 +110,10 @@ crates/lumen-core       错误模型、条目模型、路径安全、任务队�
 crates/lumen-archive    格式识别、读取、暂存式解压、ZIP / 7Z 创建与校验
 crates/lumen-platform   目录、文件管理器、废纸篓、系统集成、快捷键文案
 crates/lumen-ui         GPUI 视图、设计令牌、窗口状态
-crates/lumen-app        二进制入口 `lumen`
+crates/lumen-app        二进制入口 `lumen`（含 Windows 图标资源 `icon.rc` / `build.rs`）
+packaging/              安装包资产（Linux `.desktop`、Windows NSIS 脚本）
 docs/architecture.md    架构设计（分层、GPUI、跨平台、选型、错误、测试、CI）
+docs/packaging.md       三平台打包、UPX 取舍与本地复现
 docs/adr/               技术决策记录
 docs/brand/             品牌资产（SVG / PNG / ICO / ICNS、brand.md、preview.html）
 docs/images/            文档配图（CI 实拍截图）
@@ -103,7 +124,9 @@ docs/images/            文档配图（CI 实拍截图）
 - [架构设计](docs/architecture.md)
 - [技术决策记录](docs/adr/README.md)
 - [更新日志](CHANGELOG.md)
+- [v0.2.1 发布说明（打包与图标）](docs/release-notes-v0.2.1.md)
 - [v0.2.0 发布说明](docs/release-notes-0.2.0.md)
+- [打包与安装包](docs/packaging.md)
 - [v0.1.0-beta.3 发布说明](docs/release-notes-v0.1.0-beta.3.md)
 - [v0.1.0-beta.2 发布说明](docs/release-notes-v0.1.0-beta.2.md)
 - [v0.1.0-beta 发布说明](docs/release-notes-v0.1.0-beta.md)

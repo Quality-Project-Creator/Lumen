@@ -5,7 +5,7 @@
 | 版本 | v1，2026-12-20 |
 | 颜色来源 | `crates/lumen-ui/src/theme.rs` 的 `LIGHT` 主题令牌，未引入新色 |
 | 交付形态 | SVG（矢量源）+ PNG 双底两套 + ICO + ICNS |
-| 落地范围 | 仅品牌资产；未接入应用图标、未改版本号、未提交 |
+| 落地范围 | v0.2.1 起已接入三平台应用图标（Windows exe 资源 / macOS AppIcon.icns / Linux hicolor + .desktop） |
 
 ---
 
@@ -119,7 +119,7 @@ docs/brand/
 │  ├─ lumen-lockup-horizontal.svg  横版组合（浅底）
 │  └─ lumen-lockup-horizontal-dark.svg 横版组合（深底）
 └─ png/
-   ├─ transparent/lumen-icon-{1024,512,256,128,64,32}.png   透明底
+   ├─ transparent/lumen-icon-{1024,512,256,128,64,48,32,16}.png   透明底
    └─ dark/lumen-icon-dark-{1024,512,256,128,64,32}.png     深色底（画布 #1B1A20）
 ```
 
@@ -127,6 +127,7 @@ docs/brand/
 
 ## 9. 边界与未做项
 
-- 未修改 `crates/lumen-app` 的图标接线、未改任何版本号、未提交 git。
+- v0.2.1 已把应用图标接进产物：Windows `lumen.exe` 资源 ID 1、macOS `AppIcon.icns`、
+  Linux hicolor 图标 + `.desktop`；打包方式见 [../packaging.md](../packaging.md)。
 - 主题目前只有 `LIGHT`，深色画布暂借 `text_primary #1B1A20`；深色主题令牌落地后，`png/dark` 的画布色应替换为该主题的 `bg_window`。
 - 未做动画（折叠展开可用作启动/压缩进度动效的后续素材，需要时再按同一折线扩展）。
