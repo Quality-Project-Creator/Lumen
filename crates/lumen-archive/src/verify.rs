@@ -11,10 +11,12 @@
 use std::io::Write;
 use std::path::Path;
 
-use lumen_core::{ErrorCode, LumenError, Result, TaskProgress};
+use lumen_core::{ArchiveFormat, ErrorCode, LumenError, Result, TaskProgress};
 
 use crate::archive::{Archive, OpenOptions, MAX_ENTRY_DEPTH};
+use crate::create::SecretPassword;
 use crate::extract::{MAX_ENTRY_OUTPUT, MAX_OUTPUT_RATIO, MAX_TOTAL_OUTPUT, RATIO_BASE_FLOOR};
+use crate::formats::sevenz::{self, StreamDecision};
 use crate::{cancelled, CancelToken, ProgressSink};
 
 /// 校验失败条目最多保留多少条（避免恶意包把失败列表撑爆内存）。
@@ -42,14 +44,17 @@ impl Default for VerifyLimits {
 }
 
 /// 校验参数。
-#[derive(Debug, Clone, Default)]
+///
+/// 密码用 [`SecretPassword`] 承载：不 `Clone`、析构清零、`Debug` 只打印 `***`
+/// （P2：`VerifyOptions` 不再持有可被日志打印的明文）。
+#[derive(Debug, Default)]
 pub struct VerifyOptions {
-    pub password: Option<String>,
+    pub password: Option<SecretPassword>,
     pub limits: VerifyLimits,
 }
 
 impl VerifyOptions {
-    pub fn new(password: Option<String>) -> Self {
+    pub fn new(password: Option<SecretPassword>) -> Self {
         Self {
             password,
             limits: VerifyLimits::default(),
@@ -104,7 +109,7 @@ pub fn verify_archive(
     );
 
     let open = || -> Result<Archive> {
-        match options.password.as_deref() {
+        match options.password.as_ref().map(SecretPassword::expose) {
             Some(password) if !password.is_empty() => {
                 Archive::open_with(path, OpenOptions::with_password(password.to_string()))
             }
@@ -124,7 +129,13 @@ pub fn verify_archive(
     })?;
 
     let encrypted = archive.entries().iter().any(|entry| entry.encrypted);
-    if encrypted && options.password.as_deref().unwrap_or("").is_empty() {
+    if encrypted
+        && options
+            .password
+            .as_ref()
+            .map(|password| password.is_empty())
+            .unwrap_or(true)
+    {
         return Err(LumenError::new(
             ErrorCode::OpenPasswordRequired,
             "此压缩包已加密，需要密码才能校验。",
@@ -140,6 +151,30 @@ pub fn verify_archive(
                 options.limits.max_entries
             ),
         ));
+    }
+    if entries
+        .iter()
+        .any(|entry| entry.path.split('/').count() > options.limits.max_depth)
+    {
+        return Err(LumenError::new(
+            ErrorCode::OpenTooComplex,
+            "压缩包内的路径层级超过校验上限。",
+        ));
+    }
+
+    // 7Z 必须单次打开、按固实块顺序单遍解码：逐条目按名读回会让每条都从块 0
+    // 重新解码（自检默认开启，多条目 7Z 会退化成 O(N²) 而「卡死」）。
+    if archive.format() == ArchiveFormat::SevenZ {
+        let password = options.password.as_ref().map(SecretPassword::expose);
+        return verify_sevenz(
+            path,
+            password,
+            options,
+            progress,
+            cancel,
+            &entries,
+            total_limit,
+        );
     }
 
     let total_entries = entries.len() as u64;
@@ -222,11 +257,162 @@ pub fn verify_archive(
     })
 }
 
+/// 7Z 的单遍校验：一次打开、按固实块顺序解码（O(N)）。
+#[allow(clippy::too_many_arguments)]
+fn verify_sevenz(
+    path: &Path,
+    password: Option<&str>,
+    options: &VerifyOptions,
+    progress: &dyn ProgressSink,
+    cancel: &CancelToken,
+    entries: &[lumen_core::EntryMeta],
+    total_limit: u64,
+) -> Result<VerifyOutcome> {
+    let total_entries = entries.len() as u64;
+    let declared_total = entries
+        .iter()
+        .map(|entry| entry.size)
+        .sum::<u64>()
+        .min(total_limit)
+        .max(1);
+
+    let mut verified = 0usize;
+    let mut bytes = 0u64;
+    let mut failures: Vec<VerifyFailure> = Vec::new();
+    let mut failure_count = 0usize;
+    let mut seen = 0usize;
+    let mut current = String::new();
+    let mut processed_items = 0u64;
+
+    let stream = sevenz::verify_stream(path, password, |name, is_dir, _size, reader| {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        seen += 1;
+        if seen > options.limits.max_entries {
+            return Err(LumenError::new(
+                ErrorCode::OpenTooComplex,
+                format!(
+                    "压缩包包含超过 {} 个条目，超出校验上限。",
+                    options.limits.max_entries
+                ),
+            ));
+        }
+        if name.split('/').count() > options.limits.max_depth {
+            return Err(LumenError::new(
+                ErrorCode::OpenTooComplex,
+                "压缩包内的路径层级超过校验上限。",
+            ));
+        }
+        if is_dir {
+            report_item(
+                progress,
+                &mut processed_items,
+                bytes,
+                total_entries,
+                declared_total,
+                name,
+            );
+            return Ok(StreamDecision::Continue);
+        }
+
+        current.clear();
+        current.push_str(name);
+        let mut sink = LimitedSink::new(options.limits.max_entry_bytes, cancel.clone());
+        let result = std::io::copy(reader, &mut sink);
+        bytes += sink.total;
+        if sink.exceeded || bytes > total_limit {
+            return Err(LumenError::new(
+                ErrorCode::ExtractSizeLimit,
+                "校验时解出内容超过安全上限，已停止。",
+            ));
+        }
+        match result {
+            Ok(_) => verified += 1,
+            Err(_) if cancel.is_cancelled() => return Err(cancelled()),
+            Err(error) => {
+                // 条目内容损坏：记录并跳过同一固实块的剩余条目（它们已经解不出来）。
+                failure_count += 1;
+                if failures.len() < MAX_VERIFY_FAILURES {
+                    failures.push(VerifyFailure {
+                        path: name.to_string(),
+                        code: ErrorCode::VerifyCorrupted,
+                        detail: format!("读取条目失败：{error}"),
+                    });
+                }
+                report_item(
+                    progress,
+                    &mut processed_items,
+                    bytes,
+                    total_entries,
+                    declared_total,
+                    name,
+                );
+                return Ok(StreamDecision::SkipBlock);
+            }
+        }
+        report_item(
+            progress,
+            &mut processed_items,
+            bytes,
+            total_entries,
+            declared_total,
+            name,
+        );
+        Ok(StreamDecision::Continue)
+    });
+
+    match stream {
+        Ok(()) => {}
+        // 块尾 CRC 失败：库会在整块读完后才报错，归到当前条目上。
+        Err(error) if error.code() == ErrorCode::ExtractEntryCorrupted => {
+            if failure_count == 0 {
+                failure_count = 1;
+                failures.push(VerifyFailure {
+                    path: current.clone(),
+                    code: ErrorCode::VerifyCorrupted,
+                    detail: format!("{}：{}", error.code().as_str(), error.detail()),
+                });
+            }
+        }
+        Err(error) => return Err(error),
+    }
+
+    Ok(VerifyOutcome {
+        entries: verified,
+        bytes,
+        failures,
+        failure_count,
+    })
+}
+
+/// 单遍校验的进度上报（作为自由函数，避免闭包同时可变借走计数与字节数）。
+fn report_item(
+    progress: &dyn ProgressSink,
+    processed_items: &mut u64,
+    bytes: u64,
+    total_entries: u64,
+    declared_total: u64,
+    item: &str,
+) {
+    *processed_items += 1;
+    progress.report(TaskProgress {
+        processed_items: *processed_items,
+        total_items: Some(total_entries),
+        processed_bytes: bytes,
+        total_bytes: Some(declared_total),
+        current_item: Some(item.to_string()),
+        bytes_per_second: None,
+    });
+}
+
 /// 只统计、不落盘的写入器；超过单条上限立即失败（EX-08）。
 struct LimitedSink {
     total: u64,
     limit: u64,
     cancel: CancelToken,
+    /// 是否因超过单条上限而失败（用于和「条目损坏的读错误」区分）。
+    exceeded: bool,
 }
 
 impl LimitedSink {
@@ -235,6 +421,7 @@ impl LimitedSink {
             total: 0,
             limit,
             cancel,
+            exceeded: false,
         }
     }
 }
@@ -249,6 +436,7 @@ impl Write for LimitedSink {
         }
         self.total += buf.len() as u64;
         if self.total > self.limit {
+            self.exceeded = true;
             return Err(std::io::Error::new(
                 std::io::ErrorKind::StorageFull,
                 "条目超过单条解压上限",
@@ -273,6 +461,17 @@ mod tests {
         assert_eq!(limits.max_entry_bytes, MAX_ENTRY_OUTPUT);
         assert_eq!(limits.max_depth, MAX_ENTRY_DEPTH);
         assert!(limits.max_total_bytes > 0);
+    }
+
+    #[test]
+    fn options_debug_redacts_password() {
+        // P2：`VerifyOptions` 曾经持有 `Option<String>`，`{:?}` 会直接把明文打进日志。
+        let options = VerifyOptions::new(Some(SecretPassword::new("correct-horse")));
+        let debug = format!("{options:?}");
+        assert!(!debug.contains("correct-horse"), "{debug}");
+        assert!(debug.contains("***"), "{debug}");
+        let empty = format!("{:?}", VerifyOptions::new(Some(SecretPassword::new(""))));
+        assert!(!empty.contains("correct-horse"));
     }
 
     #[test]

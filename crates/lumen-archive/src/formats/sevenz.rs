@@ -5,11 +5,11 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use lumen_core::{EntryKind, EntryMeta, ErrorCode, LumenError, Result};
-use sevenz_rust2::{ArchiveReader, Password};
+use sevenz_rust2::{ArchiveReader, EntryDecision, Password};
 
 use super::{entry_not_found, normalize_entry_path};
 
@@ -24,13 +24,16 @@ pub(crate) struct SevenZBackend {
 /// 这里显式设上限（LS-06），超限时库会返回错误而不是继续分配。
 pub const MAX_MEMORY_KB: usize = 256 * 1024;
 
-pub(crate) fn open(path: &Path, password: Option<&str>) -> Result<(SevenZBackend, Vec<EntryMeta>)> {
+fn open_reader(path: &Path, password: Option<&str>) -> Result<ArchiveReader<File>> {
     let password = password.map(Password::new).unwrap_or_else(Password::empty);
     let file = File::open(path).map_err(|err| {
         LumenError::new(ErrorCode::OpenNotFound, "文件不存在或已被移动").with_source(err)
     })?;
-    let reader = ArchiveReader::new_with_memory_limit(file, password, MAX_MEMORY_KB)
-        .map_err(map_open_error)?;
+    ArchiveReader::new_with_memory_limit(file, password, MAX_MEMORY_KB).map_err(map_open_error)
+}
+
+pub(crate) fn open(path: &Path, password: Option<&str>) -> Result<(SevenZBackend, Vec<EntryMeta>)> {
+    let reader = open_reader(path, password)?;
 
     let mut entries = Vec::new();
     let mut index = HashMap::new();
@@ -104,6 +107,43 @@ pub(crate) fn read<W: Write>(
         return Err(err);
     }
     written.ok_or_else(|| entry_not_found(entry_path))
+}
+
+/// 校验时对单个条目的处置。
+pub(crate) enum StreamDecision {
+    /// 读完且正常，继续下一个条目。
+    Continue,
+    /// 本条目失败：跳过同一个固实块的剩余条目（块已解坏），继续后面的块。
+    SkipBlock,
+}
+
+/// 单次打开、按块顺序单遍解码所有条目（校验专用）。
+///
+/// 逐条目 `for_each_entries` 每次都会从块 0 重新解码，N 个条目就是 O(N²)；
+/// 这里只打开一次、顺着固实块读下去，整体是 O(N)（VF 性能）。
+pub(crate) fn verify_stream<F>(path: &Path, password: Option<&str>, mut each: F) -> Result<()>
+where
+    F: FnMut(&str, bool, u64, &mut dyn Read) -> Result<StreamDecision>,
+{
+    let mut reader = open_reader(path, password)?;
+    let mut abort: Option<LumenError> = None;
+    let outcome = reader.for_each_entries_with_decision(|entry, stream| {
+        if abort.is_some() {
+            return Ok(EntryDecision::Stop);
+        }
+        match each(&entry.name, entry.is_directory, entry.size, stream) {
+            Ok(StreamDecision::Continue) => Ok(EntryDecision::Continue),
+            Ok(StreamDecision::SkipBlock) => Ok(EntryDecision::SkipBlock),
+            Err(error) => {
+                abort = Some(error);
+                Ok(EntryDecision::Stop)
+            }
+        }
+    });
+    if let Some(error) = abort {
+        return Err(error);
+    }
+    outcome.map_err(map_read_error)
 }
 
 fn map_open_error(err: sevenz_rust2::Error) -> LumenError {

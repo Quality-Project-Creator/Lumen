@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use lumen_archive::{
     create_archive, verify_archive, Archive, CancelToken, CreateOptions, EncryptionOptions,
-    NullProgress, ProgressSink, VerifyOptions,
+    NullProgress, ProgressSink, SecretPassword, VerifyOptions,
 };
 use lumen_core::{ArchiveFormat, CompressionLevel, ErrorCode};
 
@@ -380,7 +380,7 @@ fn verify_requires_password_for_encrypted_archives() {
 
     let outcome = verify_archive(
         &target,
-        &VerifyOptions::new(Some("correct-horse".to_string())),
+        &VerifyOptions::new(Some(SecretPassword::new("correct-horse"))),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -390,7 +390,7 @@ fn verify_requires_password_for_encrypted_archives() {
 
     let error = verify_archive(
         &target,
-        &VerifyOptions::new(Some("wrong-password".to_string())),
+        &VerifyOptions::new(Some(SecretPassword::new("wrong-password"))),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -436,4 +436,93 @@ fn short_password_is_rejected_before_writing() {
         create_archive(&options, &NullProgress, &CancelToken::new()).expect_err("短密码应失败");
     assert_eq!(error.code(), ErrorCode::CreateInvalidPassword);
     assert!(!target.exists());
+}
+
+/// P1 回归：1500 个小文件同处一个固实块时不得耗尽 fd（macOS GUI 上限 256）。
+#[test]
+fn create_7z_with_1500_small_files_and_verify() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let src = temp.path().join("多文件");
+    fs::create_dir_all(&src).expect("mkdir");
+    for index in 0..1500 {
+        fs::write(src.join(format!("f{index:04}.txt")), format!("内容{index}")).expect("write");
+    }
+    let target = temp.path().join("多文件.7z");
+    let options = CreateOptions::new(target.clone(), vec![src]).with_format(ArchiveFormat::SevenZ);
+    let outcome = create_archive(&options, &NullProgress, &CancelToken::new()).expect("create");
+    assert!(outcome.verified, "默认自检应通过");
+    assert_eq!(outcome.entries, 1501, "1500 个文件 + 1 个根目录");
+
+    let verified = verify_archive(
+        &target,
+        &VerifyOptions::default(),
+        &NullProgress,
+        &CancelToken::new(),
+    )
+    .expect("verify");
+    assert!(verified.is_ok());
+    assert_eq!(verified.entries, 1500);
+
+    let mut archive = Archive::open(&target).expect("open");
+    assert_eq!(
+        read_all(&mut archive, "多文件/f1024.txt"),
+        "内容1024".as_bytes()
+    );
+}
+
+/// P2 回归：目标文件就是唯一来源时，绝不能产出空包覆盖原文件。
+#[test]
+fn destination_that_is_its_only_source_is_rejected() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let target = temp.path().join("唯一来源.zip");
+    write_file(&target, "原始内容不能丢".as_bytes());
+    let options = CreateOptions::new(target.clone(), vec![target.clone()])
+        .with_overwrite(lumen_core::OverwritePolicy::Replace);
+    let error =
+        create_archive(&options, &NullProgress, &CancelToken::new()).expect_err("应拒绝自覆盖");
+    assert_eq!(error.code(), ErrorCode::CreateInvalidName);
+    assert_eq!(
+        fs::read(&target).expect("原文件必须还在"),
+        "原始内容不能丢".as_bytes()
+    );
+}
+
+/// 7Z 也走单遍校验：损坏必须落成 `VF-01` 而不是「打不开」或静默通过。
+#[test]
+fn verify_sevenz_flags_corruption() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let src = temp.path().join("数据");
+    write_file(&src.join("big.bin"), &vec![9u8; 256 * 1024]);
+    write_file(&src.join("small.txt"), b"small");
+    let target = temp.path().join("数据.7z");
+    create_archive(
+        &CreateOptions::new(target.clone(), vec![src])
+            .with_format(ArchiveFormat::SevenZ)
+            .with_verify(false),
+        &NullProgress,
+        &CancelToken::new(),
+    )
+    .expect("create");
+
+    let mut bytes = fs::read(&target).expect("read");
+    let middle = bytes.len() / 2;
+    for offset in middle..(middle + 32).min(bytes.len()) {
+        bytes[offset] ^= 0xFF;
+    }
+    fs::write(&target, &bytes).expect("write corrupt");
+
+    let result = verify_archive(
+        &target,
+        &VerifyOptions::default(),
+        &NullProgress,
+        &CancelToken::new(),
+    );
+    match result {
+        Ok(outcome) => assert!(
+            !outcome.is_ok(),
+            "损坏的 7Z 不应校验通过：{:?}",
+            outcome.failures
+        ),
+        Err(error) => assert_eq!(error.code(), ErrorCode::VerifyCorrupted),
+    }
 }
