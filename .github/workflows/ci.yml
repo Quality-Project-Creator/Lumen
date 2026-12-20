@@ -61,7 +61,8 @@ jobs:
       # 默认对 yanked / 未维护 crate 也会提示，作为第二道独立信号保留（QA-B1）。
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-audit@0.21.2
+          # 0.23+ 支持解析 RustSec 数据库中的 CVSS 4.0 公告（0.21 会直接解析失败）。
+          tool: cargo-audit@0.23.0
       - run: cargo audit --file Cargo.lock
       - name: Summary
         if: always()
