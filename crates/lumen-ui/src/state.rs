@@ -13,13 +13,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use lumen_archive::{
-    Archive, CancelToken, CreateOutcome, CreateZipOptions, ExtractOptions, ExtractOutcome,
+    Archive, CancelToken, CreateOptions, CreateOutcome, EncryptionOptions, ExtractOptions,
+    ExtractOutcome, VerifyOptions, VerifyOutcome,
 };
+use lumen_core::settings::CompressSettings;
 use lumen_core::{
-    archive_stem, breadcrumb, direct_children, ensure_zip_extension, folder_stats,
-    looks_like_archive, preview_kind, sanitize_archive_name, sanitize_entry_path,
-    suggest_archive_name, type_label, units, validate_archive_name, CompressionLevel, EntryMeta,
-    ErrorCode, LumenError, OverwritePolicy, PreviewKind, PurposePreset, Result, SortKey, SortOrder,
+    archive_stem, breadcrumb, direct_children, ensure_extension, folder_stats, looks_like_archive,
+    preview_kind, sanitize_archive_name, sanitize_entry_path, suggest_archive_name, type_label,
+    units, validate_archive_name, ArchiveFormat, CompressionLevel, EntryMeta, ErrorCode,
+    LumenError, OverwritePolicy, PreviewKind, PurposePreset, Result, Settings, SortKey, SortOrder,
     TaskId, TaskKind, TaskProgress, TaskQueue, TaskState, ViewMode,
 };
 use tempfile::NamedTempFile;
@@ -163,6 +165,8 @@ pub struct JobShared {
 pub enum JobOutcome {
     Extracted(Result<ExtractOutcome>),
     Created(Result<CreateOutcome>),
+    /// 手动校验（v0.2.0）：只读，不产生文件。
+    Verified(Result<VerifyOutcome>),
 }
 
 /// 任务面板状态（规格 6.9）。
@@ -336,8 +340,8 @@ impl Drop for ExtractForm {
     }
 }
 
-/// 创建压缩包面板（规格 6.6）。
-#[derive(Debug, Clone)]
+/// 创建压缩包面板（规格 6.6，v0.2.0 增加格式与加密）。
+#[derive(Clone)]
 pub struct CreateForm {
     pub sources: Vec<PathBuf>,
     /// 「要压缩的内容」输入框（多个路径用 `;` 分隔）。
@@ -356,10 +360,30 @@ pub struct CreateForm {
     /// 目标已存在：等待用户选择替换 / 保留两者。
     pub conflict: bool,
     pub overwrite: OverwritePolicy,
+    /// 创建格式（v0.2.0：ZIP / 7Z）。
+    pub format: ArchiveFormat,
+    /// 是否加密（v0.2.0）。
+    pub encrypt: bool,
+    /// 密码与确认（面板销毁时清零，LS-09）。
+    pub password: String,
+    pub password_confirm: String,
+    /// 7Z：是否同时加密文件名（头部加密）。
+    pub encrypt_header: bool,
+    /// 创建后自检（默认取自设置，大包可单独关闭）。
+    pub verify_after_create: bool,
 }
 
 impl CreateForm {
     pub fn new(sources: Vec<PathBuf>, directory: PathBuf) -> Self {
+        Self::with_settings(sources, directory, &CompressSettings::default())
+    }
+
+    /// 按设置里的默认值初始化面板（`settings.compress`）。
+    pub fn with_settings(
+        sources: Vec<PathBuf>,
+        directory: PathBuf,
+        settings: &CompressSettings,
+    ) -> Self {
         let suggested = suggest_archive_name(&sources, None);
         let name = archive_stem(&suggested).to_string();
         let sources_input = sources
@@ -374,14 +398,24 @@ impl CreateForm {
             name,
             directory_input: directory.display().to_string(),
             directory,
-            purpose: PurposePreset::Share,
-            level: PurposePreset::Share.level(),
-            clean_macos: PurposePreset::Share.clean_macos_metadata(),
+            purpose: settings.default_preset,
+            level: settings.default_level,
+            clean_macos: settings.clean_macos_metadata,
             advanced_open: false,
             name_notice: None,
             error: None,
             conflict: false,
-            overwrite: OverwritePolicy::Ask,
+            overwrite: settings.overwrite,
+            format: if settings.default_format.can_create() {
+                settings.default_format
+            } else {
+                ArchiveFormat::Zip
+            },
+            encrypt: false,
+            password: String::new(),
+            password_confirm: String::new(),
+            encrypt_header: true,
+            verify_after_create: settings.verify_after_create,
         }
     }
 
@@ -409,9 +443,10 @@ impl CreateForm {
         };
     }
 
-    /// 完整目标路径（自动补 `.zip`）。
+    /// 完整目标路径（扩展名跟随所选格式，切换格式时替换旧后缀）。
     pub fn destination(&self) -> PathBuf {
-        self.directory.join(ensure_zip_extension(self.name.trim()))
+        self.directory
+            .join(ensure_extension(self.name.trim(), self.format.extension()))
     }
 
     /// 把「存储位置」输入框写回路径。
@@ -429,6 +464,17 @@ impl CreateForm {
         self.clean_macos = purpose.clean_macos_metadata();
     }
 
+    /// 切换格式：只有 7Z 支持「加密文件名」，切到 ZIP 时自动关掉（范围 3.4）。
+    pub fn set_format(&mut self, format: ArchiveFormat) {
+        if !format.can_create() {
+            return;
+        }
+        self.format = format;
+        if format != ArchiveFormat::SevenZ {
+            self.encrypt_header = false;
+        }
+    }
+
     /// 失焦时清理名称并记录提示（规格 6.6.2）。
     pub fn apply_name_fix(&mut self) {
         let fix = sanitize_archive_name(&self.name);
@@ -438,6 +484,32 @@ impl CreateForm {
                 .replaced
                 .then(|| "已替换 Windows 不允许的字符".to_string());
         }
+    }
+
+    /// 加密参数校验（CP-04）：密码非空、至少 8 个字符、两次一致。
+    pub fn validate_encryption(&self) -> Result<()> {
+        if !self.encrypt {
+            return Ok(());
+        }
+        if self.password.is_empty() {
+            return Err(LumenError::new(
+                ErrorCode::CreateInvalidPassword,
+                "请输入密码；密码不能为空。",
+            ));
+        }
+        if self.password.chars().count() < 8 {
+            return Err(LumenError::new(
+                ErrorCode::CreateInvalidPassword,
+                "密码至少需要 8 个字符。",
+            ));
+        }
+        if self.password != self.password_confirm {
+            return Err(LumenError::new(
+                ErrorCode::CreateInvalidPassword,
+                "两次输入的密码不一致。",
+            ));
+        }
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -454,37 +526,106 @@ impl CreateForm {
                 "请选择存储位置。",
             ));
         }
-        Ok(())
+        if !self.format.can_create() {
+            return Err(LumenError::new(
+                ErrorCode::CreateInvalidName,
+                format!("当前版本不支持创建 {} 格式。", self.format.short_label()),
+            ));
+        }
+        self.validate_encryption()
     }
 
     /// 概览区展示的行（规格 6.6.4）。
     pub fn overview(&self) -> Vec<(&'static str, String)> {
-        let mut checked = Vec::new();
+        let mut checked: Vec<String> = Vec::new();
         if self.clean_macos {
-            checked.push("清理系统隐藏文件");
+            checked.push("清理系统隐藏文件".to_string());
         }
         if self.purpose.utf8_names() {
-            checked.push("UTF-8 文件名");
+            checked.push("UTF-8 文件名".to_string());
         }
-        checked.push("采用通用 ZIP 设置");
+        checked.push(format!("采用通用 {} 设置", self.format.short_label()));
 
         vec![
-            ("格式", "ZIP".to_string()),
+            ("格式", self.format.short_label().to_string()),
             ("压缩强度", self.level.label_zh().to_string()),
             ("用途", self.purpose.label_zh().to_string()),
+            (
+                "加密",
+                if self.encrypt {
+                    if self.format == ArchiveFormat::SevenZ && self.encrypt_header {
+                        "AES-256（含文件名）".to_string()
+                    } else {
+                        "AES-256".to_string()
+                    }
+                } else {
+                    "未加密".to_string()
+                },
+            ),
+            (
+                "创建后自检",
+                if self.verify_after_create {
+                    "开启".to_string()
+                } else {
+                    "关闭".to_string()
+                },
+            ),
             ("勾选项", checked.join("\n")),
         ]
     }
 
-    pub fn to_options(&self) -> CreateZipOptions {
-        let mut options = CreateZipOptions::new(self.destination(), self.sources.clone())
+    pub fn to_options(&self) -> CreateOptions {
+        let mut options = CreateOptions::new(self.destination(), self.sources.clone())
             .with_level(self.level)
-            .with_overwrite(self.overwrite);
+            .with_overwrite(self.overwrite)
+            .with_format(self.format)
+            .with_verify(self.verify_after_create);
         // 高级选项与用途预设都落在表单字段上，必须显式透传，否则「清理 macOS 辅助文件」
         // 开关与「尽可能小」预设的产物与面板显示不一致（QA B3）。
         options.clean_macos_metadata = self.clean_macos;
+        options.encryption = if self.encrypt && !self.password.is_empty() {
+            Some(match self.format {
+                ArchiveFormat::SevenZ => {
+                    EncryptionOptions::sevenz(self.password.clone(), self.encrypt_header)
+                }
+                _ => EncryptionOptions::zip(self.password.clone()),
+            })
+        } else {
+            None
+        };
         options
     }
+}
+
+/// 面板销毁时清零两份密码副本（LS-09，规格 10.2）。
+impl Drop for CreateForm {
+    fn drop(&mut self) {
+        lumen_core::wipe_secret(&mut self.password);
+        lumen_core::wipe_secret(&mut self.password_confirm);
+    }
+}
+
+/// 手写 `Debug`：密码只显示是否存在（LS-09）。
+impl std::fmt::Debug for CreateForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateForm")
+            .field("sources", &self.sources)
+            .field("name", &self.name)
+            .field("format", &self.format)
+            .field("level", &self.level)
+            .field("encrypt", &self.encrypt)
+            .field("password", &(!self.password.is_empty()).then_some("***"))
+            .field("encrypt_header", &self.encrypt_header)
+            .field("verify_after_create", &self.verify_after_create)
+            .finish()
+    }
+}
+
+/// 密码面板的用途：打开压缩包，或对已打开的压缩包做手动校验（v0.2.0）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordIntent {
+    Open,
+    Verify,
 }
 
 /// 密码面板（规格 6.8，仅用于目录本身被加密的压缩包）。
@@ -494,6 +635,7 @@ pub struct PasswordForm {
     pub input: String,
     pub error: Option<String>,
     pub attempts: u8,
+    pub intent: PasswordIntent,
 }
 
 impl PasswordForm {
@@ -503,7 +645,15 @@ impl PasswordForm {
             input: String::new(),
             error: None,
             attempts: 0,
+            intent: PasswordIntent::Open,
         }
+    }
+
+    /// 手工校验用的密码面板：提交后开始校验而不是重新打开。
+    pub fn for_verify(path: PathBuf) -> Self {
+        let mut form = Self::new(path);
+        form.intent = PasswordIntent::Verify;
+        form
     }
 
     /// 连续失败三次后补充说明（规格 6.8）。
@@ -645,11 +795,24 @@ impl Sheet {
     /// 面板内 Tab 键的循环顺序。
     pub fn fields(&self) -> &'static [Field] {
         match self {
-            Self::Create(_) => &[
-                Field::CreateName,
-                Field::CreateSources,
-                Field::CreateDirectory,
-            ],
+            // 加密时才把两个密码框算进 Tab 顺序（未渲染的输入框不能拿焦点）。
+            Self::Create(form) => {
+                if form.encrypt {
+                    &[
+                        Field::CreateName,
+                        Field::CreateSources,
+                        Field::CreateDirectory,
+                        Field::CreatePassword,
+                        Field::CreatePasswordConfirm,
+                    ]
+                } else {
+                    &[
+                        Field::CreateName,
+                        Field::CreateSources,
+                        Field::CreateDirectory,
+                    ]
+                }
+            }
             // 只有真的需要密码时才把密码框算进 Tab 顺序，否则焦点会落到没渲染的输入框上，
             // 之后回车/Esc 都没人处理（报告 §3.4 的同类卡死）。
             Self::Extract(form) => {
@@ -685,6 +848,10 @@ pub enum Field {
     CreateName,
     CreateSources,
     CreateDirectory,
+    /// 创建面板的密码（v0.2.0）。
+    CreatePassword,
+    /// 创建面板的密码确认。
+    CreatePasswordConfirm,
     ExtractDestination,
     ExtractPassword,
     OpenLocation,
@@ -699,7 +866,11 @@ impl Field {
     pub const fn is_secret(self) -> bool {
         matches!(
             self,
-            Self::ExtractPassword | Self::PasswordPrompt | Self::PreviewPassword
+            Self::CreatePassword
+                | Self::CreatePasswordConfirm
+                | Self::ExtractPassword
+                | Self::PasswordPrompt
+                | Self::PreviewPassword
         )
     }
 }
@@ -781,6 +952,26 @@ pub struct AppState {
     pub last_extract_dir: Option<PathBuf>,
     /// 上次使用的创建位置（规格 6.6：「存储位置」记住上次）。
     pub last_create_dir: Option<PathBuf>,
+    /// 用户设置（v0.2.0：创建/解压/视图默认值、上次目录）。
+    pub settings: Settings,
+    /// 设置被改动过：由 UI 层负责防抖落盘并清空（`take_settings_dirty`）。
+    settings_dirty: bool,
+}
+
+/// 一次校验请求（密码只在这里短暂存在）。
+#[derive(Clone)]
+pub struct VerifyRequest {
+    pub path: PathBuf,
+    pub password: String,
+}
+
+impl std::fmt::Debug for VerifyRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifyRequest")
+            .field("path", &self.path)
+            .field("password", &(!self.password.is_empty()).then_some("***"))
+            .finish()
+    }
 }
 
 impl Default for AppState {
@@ -805,6 +996,8 @@ impl Default for AppState {
             preview_password: String::new(),
             last_extract_dir: None,
             last_create_dir: None,
+            settings: Settings::default(),
+            settings_dirty: false,
         }
     }
 }
@@ -819,6 +1012,35 @@ impl Drop for AppState {
 impl AppState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 带设置启动：应用视图/创建/解压默认值与上次目录（v0.2.0 R7）。
+    pub fn with_settings(settings: Settings) -> Self {
+        let mut state = Self::default();
+        state.view_mode = settings.appearance.view_mode;
+        state.sort = SortOrder::default().with_key(settings.appearance.sort_key);
+        // `with_key` 会在同列时切换方向，这里按设置显式写回两个布尔值。
+        state.sort.folders_first = settings.appearance.folders_first;
+        state.sort.ascending = settings.appearance.sort_ascending;
+        state.inspector_visible = settings.appearance.show_inspector;
+        state.last_create_dir = settings.last_create_dir.clone();
+        state.last_extract_dir = settings.last_extract_dir.clone();
+        state.settings = settings;
+        state
+    }
+
+    /// 当前设置快照（落盘用）。
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// 设置是否有未落盘的改动。
+    pub fn take_settings_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.settings_dirty)
+    }
+
+    fn mark_settings_dirty(&mut self) {
+        self.settings_dirty = true;
     }
 
     /// 打开压缩包。
@@ -870,11 +1092,13 @@ impl AppState {
     }
 
     /// 取走密码面板里的输入（面板保持打开，密码错误时还能计数重试）。
-    pub fn take_password_input(&mut self) -> Option<(PathBuf, String)> {
+    pub fn take_password_input(&mut self) -> Option<(PathBuf, String, PasswordIntent)> {
         match self.sheet.as_mut() {
-            Some(Sheet::Password(form)) => {
-                Some((form.path.clone(), std::mem::take(&mut form.input)))
-            }
+            Some(Sheet::Password(form)) => Some((
+                form.path.clone(),
+                std::mem::take(&mut form.input),
+                form.intent,
+            )),
             _ => None,
         }
     }
@@ -1188,14 +1412,45 @@ impl AppState {
 
     pub fn toggle_inspector(&mut self) {
         self.inspector_visible = !self.inspector_visible;
+        self.settings.appearance.show_inspector = self.inspector_visible;
+        self.mark_settings_dirty();
     }
 
     pub fn set_view_mode(&mut self, mode: ViewMode) {
         self.view_mode = mode;
+        self.settings.appearance.view_mode = mode;
+        self.mark_settings_dirty();
     }
 
     pub fn apply_sort(&mut self, key: SortKey) {
         self.sort = self.sort.with_key(key);
+        self.settings.appearance.sort_key = key;
+        self.mark_settings_dirty();
+    }
+
+    /// 文件夹优先排序开关（v0.2.0 起持久化）。
+    pub fn toggle_folders_first(&mut self) {
+        self.sort = self.sort.toggle_folders_first();
+        self.settings.appearance.folders_first = self.sort.folders_first;
+        self.mark_settings_dirty();
+    }
+
+    /// 取消所有进行中的任务，返回被取消的数量（与任务中心单条取消等价）。
+    pub fn cancel_all_tasks(&mut self) -> usize {
+        let cancelled: Vec<TaskId> = self
+            .tasks
+            .items
+            .iter()
+            .filter(|item| item.state.is_active())
+            .map(|item| item.id)
+            .collect();
+        for id in &cancelled {
+            if let Some(item) = self.tasks.item_mut(*id) {
+                item.cancel.cancel();
+                item.message = Some("正在取消…".to_string());
+            }
+        }
+        cancelled.len()
     }
 
     /// 压缩包名（标题栏）。
@@ -1291,8 +1546,14 @@ impl AppState {
 
     /// 从来源开始创建压缩包（空态「新建」、拖入文件、⌘N 都走这里）。
     pub fn begin_create(&mut self, sources: Vec<PathBuf>, default_dir: PathBuf) {
-        let directory = self.last_create_dir.clone().unwrap_or(default_dir);
-        self.sheet = Some(Sheet::Create(Box::new(CreateForm::new(sources, directory))));
+        let directory = self
+            .settings
+            .last_create_dir
+            .clone()
+            .or_else(|| self.last_create_dir.clone())
+            .unwrap_or(default_dir);
+        let form = CreateForm::with_settings(sources, directory, &self.settings.compress);
+        self.sheet = Some(Sheet::Create(Box::new(form)));
     }
 
     pub fn create_form_mut(&mut self) -> Option<&mut CreateForm> {
@@ -1307,12 +1568,18 @@ impl AppState {
     }
 
     /// 校验创建表单；成功则返回可执行的任务参数。
-    pub fn confirm_create(&mut self) -> Option<CreateZipOptions> {
+    pub fn confirm_create(&mut self) -> Option<CreateOptions> {
         let form = self.create_form_mut()?;
         form.apply_destination_input();
         form.apply_name_fix();
         form.apply_sources_input();
         if let Err(error) = form.validate() {
+            // 校验失败也进日志：无头 E2E 看不到面板红字，错误码必须可诊断。
+            tracing::warn!(
+                code = error.code().as_str(),
+                detail = error.detail(),
+                "创建参数校验失败"
+            );
             form.error = Some(error.detail().to_string());
             return None;
         }
@@ -1327,13 +1594,67 @@ impl AppState {
             return None;
         }
         let options = form.to_options();
-        self.last_create_dir = Some(form.directory.clone());
+        // 记住本次选择（v0.2.0 R7：创建/解压目录与创建默认值持久化）。
+        let directory = form.directory.clone();
+        let format = form.format;
+        let level = form.level;
+        let purpose = form.purpose;
+        let verify = form.verify_after_create;
+        self.last_create_dir = Some(directory.clone());
+        self.settings.last_create_dir = Some(directory);
+        self.settings.compress.default_format = format;
+        self.settings.compress.default_level = level;
+        self.settings.compress.default_preset = purpose;
+        self.settings.compress.verify_after_create = verify;
+        self.mark_settings_dirty();
         self.sheet = None;
         Some(options)
     }
 
+    // ---- 手动校验（v0.2.0）----
+
+    /// 校验入口：压缩包已打开时可用；已加密且当前会话没有密码则先弹密码面板。
+    ///
+    /// 返回 `None` 不代表失败：可能是「没有打开压缩包」（已给提示），
+    /// 也可能是「已打开密码面板」（等用户输入）。
+    pub fn request_verify(&mut self) -> Option<VerifyRequest> {
+        let Some(archive) = &self.archive else {
+            self.notice = Some(Notice::info("请先打开一个压缩包。"));
+            return None;
+        };
+        let path = archive.path().to_path_buf();
+        let known = archive.password().unwrap_or_default().to_string();
+        let encrypted = archive.entries().iter().any(|entry| entry.encrypted);
+        if encrypted && known.is_empty() {
+            self.sheet = Some(Sheet::Password(PasswordForm::for_verify(path)));
+            return None;
+        }
+        Some(VerifyRequest {
+            path,
+            password: known,
+        })
+    }
+
+    /// 校验失败后重新输入密码：面板里预填错误信息。
+    pub fn retry_verify_password(&mut self, path: PathBuf, message: String) {
+        let mut form = PasswordForm::for_verify(path);
+        form.error = Some(message);
+        form.attempts = 1;
+        self.sheet = Some(Sheet::Password(form));
+    }
+
+    /// 校验参数（密码从请求里取走，避免多留副本）。
+    pub fn verify_options(request: &mut VerifyRequest) -> VerifyOptions {
+        let password = if request.password.is_empty() {
+            None
+        } else {
+            Some(std::mem::take(&mut request.password))
+        };
+        VerifyOptions::new(password)
+    }
+
     /// 冲突时用户的选择（规格 8.8）。
-    pub fn resolve_create_conflict(&mut self, policy: OverwritePolicy) -> Option<CreateZipOptions> {
+    pub fn resolve_create_conflict(&mut self, policy: OverwritePolicy) -> Option<CreateOptions> {
         let form = self.create_form_mut()?;
         form.overwrite = policy;
         form.conflict = false;
@@ -1377,7 +1698,9 @@ impl AppState {
                 form.destination.clone(),
             )
         };
-        self.last_extract_dir = Some(destination);
+        self.last_extract_dir = Some(destination.clone());
+        self.settings.last_extract_dir = Some(destination);
+        self.mark_settings_dirty();
         self.sheet = None;
         Some((options, password))
     }
@@ -1478,6 +1801,10 @@ impl AppState {
             Field::CreateName => self.create_form_mut().map(|form| &mut form.name),
             Field::CreateSources => self.create_form_mut().map(|form| &mut form.sources_input),
             Field::CreateDirectory => self.create_form_mut().map(|form| &mut form.directory_input),
+            Field::CreatePassword => self.create_form_mut().map(|form| &mut form.password),
+            Field::CreatePasswordConfirm => self
+                .create_form_mut()
+                .map(|form| &mut form.password_confirm),
             Field::ExtractDestination => self
                 .extract_form_mut()
                 .map(|form| &mut form.destination_input),
@@ -1504,6 +1831,14 @@ impl AppState {
             },
             Field::CreateDirectory => match &self.sheet {
                 Some(Sheet::Create(form)) => Some(&form.directory_input),
+                _ => None,
+            },
+            Field::CreatePassword => match &self.sheet {
+                Some(Sheet::Create(form)) => Some(&form.password),
+                _ => None,
+            },
+            Field::CreatePasswordConfirm => match &self.sheet {
+                Some(Sheet::Create(form)) => Some(&form.password_confirm),
                 _ => None,
             },
             Field::ExtractDestination => match &self.sheet {
@@ -1754,6 +2089,38 @@ impl AppState {
                 }
             }
             JobOutcome::Created(Err(error)) => self.record_job_error(id, error),
+            JobOutcome::Verified(Ok(verified)) => {
+                if verified.is_ok() {
+                    let summary = format!(
+                        "校验通过：{} 个条目",
+                        units::format_count(verified.entries as u64)
+                    );
+                    self.tasks.queue.complete(id);
+                    self.notice = Some(Notice::success(summary.clone(), None));
+                    self.tasks.last_summary = Some(summary.clone());
+                    if let Some(item) = self.tasks.item_mut(id) {
+                        item.message = Some(summary);
+                    }
+                } else {
+                    // 失败条目必须写清「路径 + 原因」，并且使用 VF-01（范围 3.7）。
+                    let first = verified
+                        .first_failure()
+                        .map(|failure| failure.path.clone())
+                        .unwrap_or_default();
+                    let summary = format!(
+                        "校验失败：{} 个条目损坏",
+                        units::format_count(verified.failure_count as u64)
+                    );
+                    let detail = format!("VF-01：首个失败条目“{first}”");
+                    self.tasks.queue.fail(id, format!("{summary}。{detail}"));
+                    self.notice = Some(Notice::danger(summary.clone()));
+                    self.tasks.last_summary = Some(format!("{summary}。{detail}"));
+                    if let Some(item) = self.tasks.item_mut(id) {
+                        item.message = Some(format!("{summary}。{detail}"));
+                    }
+                }
+            }
+            JobOutcome::Verified(Err(error)) => self.record_job_error(id, error),
         }
         let next_state = self
             .tasks
@@ -1771,6 +2138,7 @@ impl AppState {
     /// 失败/取消的统一收尾（取消不算错误，只提示已清理）。
     fn record_job_error(&mut self, id: TaskId, error: &LumenError) {
         if error.code() == ErrorCode::TaskCancelled {
+            tracing::info!("任务已取消");
             self.tasks.queue.cancel(id);
             let text = "已取消，未完成的文件已清理".to_string();
             self.notice = Some(Notice::info(text.clone()));
@@ -1887,7 +2255,7 @@ pub fn selection_summary(entries: &[&EntryMeta]) -> Vec<(&'static str, String)> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumen_archive::{create_zip, NullProgress};
+    use lumen_archive::{create_archive, NullProgress};
 
     fn sample_state() -> (tempfile::TempDir, AppState) {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -1898,8 +2266,8 @@ mod tests {
         std::fs::write(source.join("照片/b.txt"), b"bb").expect("write");
 
         let zip_path = temp.path().join("pack.zip");
-        create_zip(
-            &CreateZipOptions::new(zip_path.clone(), vec![source]),
+        create_archive(
+            &CreateOptions::new(zip_path.clone(), vec![source]),
             &NullProgress,
             &CancelToken::new(),
         )
@@ -1942,7 +2310,7 @@ mod tests {
         ))));
         state.set_field_text(Field::PasswordPrompt, "secret123");
         assert_eq!(state.field_text(Field::PasswordPrompt), Some("secret123"));
-        let (_, taken) = state.take_password_input().expect("取走密码");
+        let (_, taken, _) = state.take_password_input().expect("取走密码");
         assert_eq!(taken, "secret123");
         // 取走后字段必须清空，避免面板重开时还显示上次的密码。
         assert_eq!(state.field_text(Field::PasswordPrompt), Some(""));
@@ -2055,7 +2423,7 @@ mod tests {
 
         let mut state = state;
         state.sheet = Some(Sheet::Password(password_form));
-        let (_, taken) = state.take_password_input().expect("取走输入");
+        let (_, taken, _) = state.take_password_input().expect("取走输入");
         assert_eq!(taken, "hunter2");
         assert!(matches!(
             &state.sheet,
@@ -2255,9 +2623,12 @@ mod tests {
             id,
             JobOutcome::Created(Ok(CreateOutcome {
                 path: PathBuf::from("/tmp/照片集.zip"),
+                format: ArchiveFormat::Zip,
                 entries: 3,
                 bytes_in: 100,
                 bytes_out: 90,
+                encrypted: false,
+                verified: true,
             })),
         );
         assert_eq!(state.tasks.item(id).unwrap().state, TaskState::Done);
@@ -2362,6 +2733,66 @@ mod tests {
         let summary = selection_summary(&selected);
         assert!(summary[1].1.contains("个文件"));
         assert_eq!(summary[2].0, "含加密条目");
+    }
+
+    #[test]
+    fn request_verify_needs_an_open_archive() {
+        let mut state = AppState::new();
+        assert!(state.request_verify().is_none());
+        assert_eq!(
+            state.notice.as_ref().map(|notice| notice.kind),
+            Some(NoticeKind::Info)
+        );
+    }
+
+    #[test]
+    fn request_verify_returns_path_for_plain_archive() {
+        let (_temp, mut state) = sample_state();
+        let request = state.request_verify().expect("明文包应直接校验");
+        assert!(request.path.exists());
+        assert!(request.password.is_empty());
+        assert!(format!("{request:?}").contains("password: None"));
+    }
+
+    #[test]
+    fn request_verify_asks_password_for_encrypted_archive() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("机密");
+        std::fs::create_dir_all(&source).expect("mkdir");
+        std::fs::write(source.join("a.txt"), b"a").expect("write");
+        let target = temp.path().join("机密.zip");
+        let mut options =
+            CreateOptions::new(target.clone(), vec![source]).with_format(ArchiveFormat::Zip);
+        options.encryption = Some(EncryptionOptions::zip("correct-horse"));
+        lumen_archive::create_archive(&options, &lumen_archive::NullProgress, &CancelToken::new())
+            .expect("create encrypted");
+
+        let mut state = AppState::load(&target).expect("open without password");
+        assert!(state.request_verify().is_none(), "缺密码时应先弹面板");
+        match &state.sheet {
+            Some(Sheet::Password(form)) => {
+                assert_eq!(form.intent, PasswordIntent::Verify);
+                assert_eq!(form.path, target);
+            }
+            other => panic!("应打开校验密码面板：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn verify_options_take_password_out_of_request() {
+        let mut request = VerifyRequest {
+            path: PathBuf::from("/tmp/a.zip"),
+            password: "correct-horse".to_string(),
+        };
+        let options = AppState::verify_options(&mut request);
+        assert_eq!(options.password.as_deref(), Some("correct-horse"));
+        assert!(request.password.is_empty(), "取走后不应留下副本");
+
+        let mut empty = VerifyRequest {
+            path: PathBuf::from("/tmp/a.zip"),
+            password: String::new(),
+        };
+        assert!(AppState::verify_options(&mut empty).password.is_none());
     }
 
     #[test]

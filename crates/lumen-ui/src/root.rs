@@ -15,10 +15,10 @@ use gpui::{
     div, px, uniform_list, AnimationExt, Context, Div, Entity, ExternalPaths, FocusHandle,
     IntoElement, KeyBinding, KeyDownEvent, Render, Subscription, Window,
 };
-use lumen_archive::{create_zip, extract_archive, Archive, OpenOptions};
+use lumen_archive::{create_archive, extract_archive, Archive, OpenOptions};
 use lumen_core::{
-    units, CompressionLevel, EntryMeta, ErrorCode, OverwritePolicy, PurposePreset, SortKey,
-    TaskKind, TaskState, ViewMode,
+    units, ArchiveFormat, CompressionLevel, EntryMeta, ErrorCode, OverwritePolicy, PurposePreset,
+    SortKey, TaskKind, TaskState, ViewMode,
 };
 use lumen_platform::{env, shell, shortcuts, window as platform_window};
 
@@ -29,6 +29,45 @@ use crate::state::{
     PasswordForm, Sheet, PREVIEW_LIMIT,
 };
 use crate::theme::{sizes, Theme, LIGHT};
+
+/// 设置落盘用的全局快照：退出时 `on_app_quit` 只拿得到 `&mut App`，
+/// 拿不到实体；把最新快照放全局，退出时也能补一次保存（R9）。
+pub struct SettingsRuntime {
+    store: lumen_platform::settings::SettingsStore,
+    pending: Mutex<Option<lumen_core::Settings>>,
+}
+
+impl gpui::Global for SettingsRuntime {}
+
+impl SettingsRuntime {
+    fn new(store: lumen_platform::settings::SettingsStore) -> Self {
+        Self {
+            store,
+            pending: Mutex::new(None),
+        }
+    }
+
+    fn set_pending(&self, settings: lumen_core::Settings) {
+        if let Ok(mut pending) = self.pending.lock() {
+            *pending = Some(settings);
+        }
+    }
+
+    /// 退出时的最后一次保存：失败只记日志，不阻断退出。
+    fn flush(&self) {
+        let Some(settings) = self.pending.lock().ok().and_then(|mut slot| slot.take()) else {
+            return;
+        };
+        match self.store.save(&settings) {
+            Ok(()) => tracing::info!(path = %self.store.path().display(), "设置已保存"),
+            Err(error) => tracing::warn!(
+                code = error.code().as_str(),
+                detail = error.detail(),
+                "设置保存失败"
+            ),
+        }
+    }
+}
 
 gpui::actions!(
     lumen,
@@ -55,7 +94,13 @@ gpui::actions!(
         PolicyAsk,
         PolicyReplace,
         PolicyKeepBoth,
-        PolicySkip
+        PolicySkip,
+        VerifyArchive,
+        FormatZip,
+        FormatSevenZ,
+        ToggleCreateEncrypt,
+        ToggleCreateVerify,
+        CancelTasks
     ]
 );
 
@@ -73,6 +118,8 @@ struct Inputs {
     create_name: Entity<TextInput>,
     create_sources: Entity<TextInput>,
     create_dir: Entity<TextInput>,
+    create_password: Entity<TextInput>,
+    create_password_confirm: Entity<TextInput>,
     extract_dir: Entity<TextInput>,
     extract_password: Entity<TextInput>,
     open: Entity<TextInput>,
@@ -86,6 +133,8 @@ impl Inputs {
             Field::CreateName => &self.create_name,
             Field::CreateSources => &self.create_sources,
             Field::CreateDirectory => &self.create_dir,
+            Field::CreatePassword => &self.create_password,
+            Field::CreatePasswordConfirm => &self.create_password_confirm,
             Field::ExtractDestination => &self.extract_dir,
             Field::ExtractPassword => &self.extract_password,
             Field::OpenLocation => &self.open,
@@ -106,6 +155,8 @@ pub struct LumenApp {
     create_name_focus: FocusHandle,
     create_sources_focus: FocusHandle,
     create_dir_focus: FocusHandle,
+    create_password_focus: FocusHandle,
+    create_password_confirm_focus: FocusHandle,
     extract_dir_focus: FocusHandle,
     extract_password_focus: FocusHandle,
     open_focus: FocusHandle,
@@ -115,15 +166,51 @@ pub struct LumenApp {
     _input_subscriptions: Vec<Subscription>,
     /// 上一次同步给窗口系统的标题，避免每帧重复设置。
     window_title: String,
+    /// 设置文件读写器（防抖落盘用）。
+    settings_store: lumen_platform::settings::SettingsStore,
+    /// 防抖代际：只有最后一次改动会真正写盘。
+    settings_generation: u64,
 }
 
 impl LumenApp {
     /// `initial` 来自命令行参数或文件关联（`lumen <压缩包>`）。
     pub fn new(initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         cx.bind_keys(key_bindings());
+
+        // 启动即加载设置：失败/损坏都回退默认值，不弹窗打断启动（R8）。
+        let settings_store = lumen_platform::settings::SettingsStore::default_path();
+        let loaded = settings_store.load();
+        match &loaded.status {
+            lumen_platform::settings::LoadStatus::Loaded => {
+                tracing::info!(path = %settings_store.path().display(), "设置已加载");
+            }
+            lumen_platform::settings::LoadStatus::Missing => {
+                tracing::info!(path = %settings_store.path().display(), "设置文件不存在，使用默认值");
+            }
+            lumen_platform::settings::LoadStatus::Recovered { backup, reason } => {
+                tracing::warn!(
+                    backup = %backup.display(),
+                    reason = %reason,
+                    "设置文件损坏，已回退默认值"
+                );
+            }
+            lumen_platform::settings::LoadStatus::ReadOnlyFutureSchema { version } => {
+                tracing::warn!(version, "设置文件来自更高版本，本次不覆盖写回");
+            }
+        }
+        cx.set_global(SettingsRuntime::new(settings_store.clone()));
+        cx.on_app_quit(|_this: &mut Self, cx: &mut Context<Self>| {
+            if let Some(runtime) = cx.try_global::<SettingsRuntime>() {
+                runtime.flush();
+            }
+            async {}
+        })
+        .detach();
         let create_name_focus = cx.focus_handle();
         let create_sources_focus = cx.focus_handle();
         let create_dir_focus = cx.focus_handle();
+        let create_password_focus = cx.focus_handle();
+        let create_password_confirm_focus = cx.focus_handle();
         let extract_dir_focus = cx.focus_handle();
         let extract_password_focus = cx.focus_handle();
         let open_focus = cx.focus_handle();
@@ -150,6 +237,24 @@ impl LumenApp {
         });
         let create_dir =
             cx.new(|cx| TextInput::new("create-dir", create_dir_focus.clone(), "下载", false, cx));
+        let create_password = cx.new(|cx| {
+            TextInput::new(
+                "create-password",
+                create_password_focus.clone(),
+                "至少 8 个字符",
+                true,
+                cx,
+            )
+        });
+        let create_password_confirm = cx.new(|cx| {
+            TextInput::new(
+                "create-password-confirm",
+                create_password_confirm_focus.clone(),
+                "再次输入密码",
+                true,
+                cx,
+            )
+        });
         let extract_dir = cx.new(|cx| {
             TextInput::new(
                 "extract-dir",
@@ -203,6 +308,8 @@ impl LumenApp {
             (Field::CreateName, &create_name),
             (Field::CreateSources, &create_sources),
             (Field::CreateDirectory, &create_dir),
+            (Field::CreatePassword, &create_password),
+            (Field::CreatePasswordConfirm, &create_password_confirm),
             (Field::ExtractDestination, &extract_dir),
             (Field::ExtractPassword, &extract_password),
             (Field::OpenLocation, &open),
@@ -220,13 +327,17 @@ impl LumenApp {
         }
 
         let mut app = Self {
-            state: AppState::new(),
+            state: AppState::with_settings(loaded.settings),
+            settings_store,
+            settings_generation: 0,
             root_focus: cx.focus_handle(),
             preview_image: None,
             inputs: Inputs {
                 create_name,
                 create_sources,
                 create_dir,
+                create_password,
+                create_password_confirm,
                 extract_dir,
                 extract_password,
                 open,
@@ -236,6 +347,8 @@ impl LumenApp {
             create_name_focus,
             create_sources_focus,
             create_dir_focus,
+            create_password_focus,
+            create_password_confirm_focus,
             extract_dir_focus,
             extract_password_focus,
             open_focus,
@@ -249,6 +362,45 @@ impl LumenApp {
             app.open_path_in_background(path, cx);
         }
         app
+    }
+
+    /// 设置改动后：先更新全局快照（退出时兜底），再防抖 350 ms 落盘（R9）。
+    fn schedule_settings_save(&mut self, cx: &mut Context<Self>) {
+        if !self.state.take_settings_dirty() {
+            return;
+        }
+        if let Some(runtime) = cx.try_global::<SettingsRuntime>() {
+            runtime.set_pending(self.state.settings().clone());
+        }
+        self.settings_generation = self.settings_generation.wrapping_add(1);
+        let generation = self.settings_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.settings_generation == generation {
+                    this.persist_settings();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn persist_settings(&mut self) {
+        if self.settings_store.is_read_only() {
+            return;
+        }
+        let snapshot = self.state.settings().clone();
+        match self.settings_store.save(&snapshot) {
+            Ok(()) => tracing::info!(path = %self.settings_store.path().display(), "设置已保存"),
+            Err(error) => tracing::warn!(
+                code = error.code().as_str(),
+                detail = error.detail(),
+                "设置保存失败"
+            ),
+        }
     }
 
     /// 在后台线程打开压缩包，避免解析过程冻结界面。
@@ -298,6 +450,8 @@ impl LumenApp {
             Field::CreateName => &self.create_name_focus,
             Field::CreateSources => &self.create_sources_focus,
             Field::CreateDirectory => &self.create_dir_focus,
+            Field::CreatePassword => &self.create_password_focus,
+            Field::CreatePasswordConfirm => &self.create_password_confirm_focus,
             Field::ExtractDestination => &self.extract_dir_focus,
             Field::ExtractPassword => &self.extract_password_focus,
             Field::OpenLocation => &self.open_focus,
@@ -310,6 +464,8 @@ impl LumenApp {
         self.create_name_focus.is_focused(window)
             || self.create_sources_focus.is_focused(window)
             || self.create_dir_focus.is_focused(window)
+            || self.create_password_focus.is_focused(window)
+            || self.create_password_confirm_focus.is_focused(window)
             || self.extract_dir_focus.is_focused(window)
             || self.extract_password_focus.is_focused(window)
             || self.open_focus.is_focused(window)
@@ -401,6 +557,13 @@ impl LumenApp {
                             })),
                     ],
                 ))
+                .child(
+                    components::toolbar_button("校验", theme)
+                        .id("verify-archive")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.on_verify_action(&VerifyArchive, window, cx);
+                        })),
+                )
                 .child(self.inspector_toggle(theme, cx))
                 .child(self.task_button(window, theme, cx));
         } else {
@@ -1385,7 +1548,7 @@ impl LumenApp {
                                 this.bg(theme.accent_soft()).text_color(theme.accent())
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.state.sort = this.state.sort.toggle_folders_first();
+                                this.state.toggle_folders_first();
                                 cx.notify();
                             })),
                     ),
@@ -1675,6 +1838,21 @@ impl LumenApp {
         );
 
         // 压缩设置 + 概览
+        let mut formats = Vec::new();
+        for format in ArchiveFormat::creatable() {
+            let selected = form.format == *format;
+            formats.push(
+                components::segment(format.short_label(), selected, theme)
+                    .id(format!("format-{}", format.short_label()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(form) = this.state.create_form_mut() {
+                            form.set_format(*format);
+                        }
+                        tracing::info!(format = format.short_label(), "创建格式切换");
+                        cx.notify();
+                    })),
+            );
+        }
         let mut levels = Vec::new();
         for level in [
             CompressionLevel::Fast,
@@ -1725,14 +1903,14 @@ impl LumenApp {
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(theme.secondary_text())
-                                        .child("压缩格式"),
+                                        .child("压缩格式 Alt+Z/Alt+7"),
                                 )
-                                .child(components::badge("ZIP", theme))
+                                .child(components::segment_group(theme, formats))
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(theme.tertiary_text())
-                                        .child("7Z / TAR 后续版本支持"),
+                                        .child(form.format.create_method_label()),
                                 ),
                         )
                         .child(
@@ -1777,6 +1955,111 @@ impl LumenApp {
                                 })
                                 .collect()
                         })),
+                ),
+        );
+
+        // 加密（v0.2.0 范围 3.4）：密码二次确认、最短 8 字符、ZIP 兼容性提示。
+        let encrypt = form.encrypt;
+        let encrypt_header = form.encrypt_header;
+        let format = form.format;
+        let mut encryption_block =
+            vec![
+                components::checkbox_row("加密压缩包（AES-256，Alt+E）", encrypt, theme)
+                    .id("create-encrypt")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(form) = this.state.create_form_mut() {
+                            form.encrypt = !form.encrypt;
+                            if !form.encrypt {
+                                lumen_core::wipe_secret(&mut form.password);
+                                lumen_core::wipe_secret(&mut form.password_confirm);
+                            }
+                        }
+                        tracing::info!("创建加密开关切换");
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ];
+
+        if encrypt {
+            encryption_block.push(
+                div()
+                    .flex()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(px(6.0))
+                            .child(Self::field_label("密码", theme))
+                            .child(self.text_input(Field::CreatePassword, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(px(6.0))
+                            .child(Self::field_label("确认密码", theme))
+                            .child(self.text_input(Field::CreatePasswordConfirm, cx)),
+                    )
+                    .into_any_element(),
+            );
+            encryption_block.push(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.tertiary_text())
+                    .child(if format == ArchiveFormat::SevenZ {
+                        "内容使用 7Z AES-256 加密；密码忘记后无法恢复。"
+                    } else {
+                        "内容使用 ZIP AES-256 加密；Windows 资源管理器与部分旧版工具可能无法直接解压。"
+                    })
+                    .into_any_element(),
+            );
+            if format == ArchiveFormat::SevenZ {
+                encryption_block.push(
+                    components::checkbox_row(
+                        "同时加密文件名（7Z 头部加密）",
+                        encrypt_header,
+                        theme,
+                    )
+                    .id("create-encrypt-header")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(form) = this.state.create_form_mut() {
+                            form.encrypt_header = !form.encrypt_header;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+            }
+        }
+
+        push_child(
+            &mut children,
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(12.0))
+                .rounded(px(sizes::RADIUS_CARD))
+                .border_1()
+                .border_color(theme.line())
+                .children(encryption_block)
+                .child(
+                    components::checkbox_row(
+                        "创建后自检（Alt+V，校验通过才保存）",
+                        form.verify_after_create,
+                        theme,
+                    )
+                    .id("create-verify")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(form) = this.state.create_form_mut() {
+                            form.verify_after_create = !form.verify_after_create;
+                        }
+                        tracing::info!("创建后自检开关切换");
+                        cx.notify();
+                    })),
                 ),
         );
 
@@ -1826,12 +2109,12 @@ impl LumenApp {
                             .text_size(px(12.0))
                             .text_color(theme.secondary_text())
                             .child("压缩方法")
-                            .child(components::badge("Deflate", theme))
+                            .child(components::badge(form.format.create_method_label(), theme))
                             .child(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(theme.tertiary_text())
-                                    .child("当前版本唯一可用"),
+                                    .child("随压缩强度档位映射"),
                             ),
                     )
                     .child(
@@ -2152,12 +2435,17 @@ impl LumenApp {
     // ---- 密码 ----
 
     fn password_sheet(&self, form: &PasswordForm, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let action = if form.intent == state::PasswordIntent::Verify {
+            "校验"
+        } else {
+            "打开"
+        };
         let mut children: Vec<gpui::AnyElement> = vec![
             div()
                 .text_size(px(13.0))
                 .text_color(theme.secondary_text())
                 .child(format!(
-                    "“{}”需要密码才能打开。",
+                    "“{}”需要密码才能{action}。",
                     form.path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
@@ -2200,16 +2488,27 @@ impl LumenApp {
                         })),
                 )
                 .child(
-                    components::primary_button("打开", theme)
-                        .id("password-confirm")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_password(cx);
-                        })),
+                    components::primary_button(
+                        if form.intent == state::PasswordIntent::Verify {
+                            "校验"
+                        } else {
+                            "打开"
+                        },
+                        theme,
+                    )
+                    .id("password-confirm")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_password(cx);
+                    })),
                 ),
         );
 
         self.sheet_frame(
-            "此压缩包已加密".to_string(),
+            if form.intent == state::PasswordIntent::Verify {
+                "输入校验密码".to_string()
+            } else {
+                "此压缩包已加密".to_string()
+            },
             Icon::Lock,
             sizes::SHEET_PASSWORD_WIDTH,
             theme,
@@ -3143,13 +3442,18 @@ impl LumenApp {
 
     fn confirm_password(&mut self, cx: &mut Context<Self>) {
         // 取走输入而不是克隆；面板保持打开，密码错误时才能计数并提示。
-        let Some((path, password)) = self.state.take_password_input() else {
+        let Some((path, password, intent)) = self.state.take_password_input() else {
             return;
         };
         // 明文已经交给后台任务，组件里这份立刻抹掉（LS-B3-02）。
         self.inputs
             .password_prompt
             .update(cx, |input, _| input.seal_secret(Some(0)));
+        if intent == state::PasswordIntent::Verify {
+            tracing::info!(archive = ?path.file_name(), "用密码开始校验压缩包");
+            self.start_verify_job(path, password, cx);
+            return;
+        }
         // 与其他打开入口保持一致：解析放后台，UI 线程只等结果（LS-B3-01）。
         tracing::info!(archive = ?path.file_name(), "开始用密码打开压缩包");
         cx.spawn(async move |this, cx| {
@@ -3184,6 +3488,8 @@ impl LumenApp {
             if let Some(options) = self.state.confirm_create() {
                 self.start_create_job(options, cx);
             }
+            // 确认创建会更新「上次目录 / 默认格式 / 自检开关」，需要落盘（R7）。
+            self.schedule_settings_save(cx);
             cx.notify();
         } else if matches!(self.state.sheet, Some(Sheet::Extract(_))) {
             let open_when_done = self
@@ -3200,6 +3506,7 @@ impl LumenApp {
                     self.start_extract_job(options, password, open_when_done, cx);
                 }
             }
+            self.schedule_settings_save(cx);
             cx.notify();
         } else if matches!(self.state.sheet, Some(Sheet::Conflicts(_))) {
             self.confirm_conflicts(cx);
@@ -3301,11 +3608,116 @@ impl LumenApp {
         );
     }
 
-    fn start_create_job(
+    /// 手动校验入口（按钮 / Ctrl+Shift+T）：只读遍历，不写盘。
+    /// 创建面板的键盘入口（格式/加密/自检）：鼠标点击与快捷键走同一套状态变更。
+    fn on_format_zip(&mut self, _: &FormatZip, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_create_format(ArchiveFormat::Zip, cx);
+    }
+
+    fn on_format_sevenz(&mut self, _: &FormatSevenZ, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_create_format(ArchiveFormat::SevenZ, cx);
+    }
+
+    fn set_create_format(&mut self, format: ArchiveFormat, cx: &mut Context<Self>) {
+        if let Some(form) = self.state.create_form_mut() {
+            form.set_format(format);
+            tracing::info!(format = format.short_label(), "创建格式切换");
+        }
+        cx.notify();
+    }
+
+    fn on_toggle_create_encrypt(
         &mut self,
-        options: lumen_archive::CreateZipOptions,
+        _: &ToggleCreateEncrypt,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(form) = self.state.create_form_mut() {
+            form.encrypt = !form.encrypt;
+            if !form.encrypt {
+                lumen_core::wipe_secret(&mut form.password);
+                lumen_core::wipe_secret(&mut form.password_confirm);
+            }
+            tracing::info!("创建加密开关切换");
+        }
+        cx.notify();
+    }
+
+    fn on_toggle_create_verify(
+        &mut self,
+        _: &ToggleCreateVerify,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = self.state.create_form_mut() {
+            form.verify_after_create = !form.verify_after_create;
+            tracing::info!("创建后自检开关切换");
+        }
+        cx.notify();
+    }
+
+    /// 取消所有进行中的任务（与任务中心的单条取消等价）。
+    fn on_cancel_tasks(&mut self, _: &CancelTasks, _: &mut Window, cx: &mut Context<Self>) {
+        tracing::debug!("快捷键命中 ctrl+shift+x");
+        let count = self.state.cancel_all_tasks();
+        if count > 0 {
+            tracing::info!(count, "已请求取消全部任务");
+        }
+        cx.notify();
+    }
+
+    fn on_verify_action(&mut self, _: &VerifyArchive, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text_focused(window) {
+            return;
+        }
+        // E2E 用这行日志判断快捷键是否真的命中（与 ctrl+o / ctrl+n 同口径）。
+        tracing::debug!("快捷键命中 ctrl+shift+t");
+        match self.state.request_verify() {
+            Some(request) => self.start_verify_job(request.path, request.password, cx),
+            None => cx.notify(),
+        }
+    }
+
+    fn start_verify_job(&mut self, path: PathBuf, password: String, cx: &mut Context<Self>) {
+        self.state.close_sheet();
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (id, cancel, shared) = self.state.begin_task(
+            TaskKind::Verify,
+            format!("校验 {name}"),
+            "只读校验，不写入文件".to_string(),
+        );
+        tracing::info!(archive = %name, "开始校验压缩包");
+
+        let shared_bg = shared.clone();
+        let sink = {
+            let shared = shared_bg.clone();
+            move |progress: lumen_core::TaskProgress| {
+                if let Ok(mut guard) = shared.lock() {
+                    guard.progress = progress;
+                }
+            }
+        };
+
+        cx.background_executor()
+            .spawn(async move {
+                let mut request = state::VerifyRequest { path, password };
+                let options = AppState::verify_options(&mut request);
+                let outcome =
+                    lumen_archive::verify_archive(&request.path, &options, &sink, &cancel);
+                if let Ok(mut guard) = shared_bg.lock() {
+                    guard.result = Some(JobOutcome::Verified(outcome));
+                    guard.finished = true;
+                }
+            })
+            .detach();
+
+        self.poll_job(id, shared, None, cx);
+    }
+
+    fn start_create_job(&mut self, options: lumen_archive::CreateOptions, cx: &mut Context<Self>) {
         let name = options
             .destination
             .file_name()
@@ -3341,7 +3753,7 @@ impl LumenApp {
 
         cx.background_executor()
             .spawn(async move {
-                let outcome = create_zip(&options, &sink, &cancel);
+                let outcome = create_archive(&options, &sink, &cancel);
                 if let Ok(mut guard) = shared_bg.lock() {
                     guard.result = Some(JobOutcome::Created(outcome));
                     guard.finished = true;
@@ -3407,15 +3819,44 @@ impl LumenApp {
                     detail = error.detail(),
                     "解压失败"
                 ),
-                JobOutcome::Created(Ok(done)) => tracing::info!(
-                    entries = done.entries,
-                    path = %done.path.display(),
-                    "创建压缩包完成"
-                ),
+                JobOutcome::Created(Ok(done)) => {
+                    tracing::info!(
+                        entries = done.entries,
+                        encrypted = done.encrypted,
+                        verified = done.verified,
+                        path = %done.path.display(),
+                        "创建压缩包完成"
+                    );
+                    if done.verified {
+                        // 自检是「可信创建」的判据之一，单独成行便于 E2E 断言。
+                        tracing::info!(entries = done.entries, "创建后自检通过");
+                    }
+                }
                 JobOutcome::Created(Err(error)) => tracing::warn!(
                     code = error.code().as_str(),
                     detail = error.detail(),
                     "创建压缩包失败"
+                ),
+                JobOutcome::Verified(Ok(done)) if done.is_ok() => {
+                    tracing::info!(entries = done.entries, bytes = done.bytes, "校验通过")
+                }
+                JobOutcome::Verified(Ok(done)) => tracing::warn!(
+                    code = "VF-01",
+                    failures = done.failure_count,
+                    first = done
+                        .first_failure()
+                        .map(|failure| failure.path.as_str())
+                        .unwrap_or_default(),
+                    detail = done
+                        .first_failure()
+                        .map(|failure| failure.detail.as_str())
+                        .unwrap_or_default(),
+                    "校验失败"
+                ),
+                JobOutcome::Verified(Err(error)) => tracing::warn!(
+                    code = error.code().as_str(),
+                    detail = error.detail(),
+                    "校验失败"
                 ),
             }
 
@@ -3436,7 +3877,21 @@ impl LumenApp {
                     }
                     _ => None,
                 };
+                let verify_retry = match &outcome {
+                    JobOutcome::Verified(Err(error))
+                        if error.code() == ErrorCode::OpenPasswordRequired =>
+                    {
+                        Some(error.detail().to_string())
+                    }
+                    _ => None,
+                };
                 this.state.finish_job(id, outcome);
+                if let Some(message) = verify_retry {
+                    if let Some(path) = this.state.archive.as_ref().map(|a| a.path().to_path_buf())
+                    {
+                        this.state.retry_verify_password(path, message);
+                    }
+                }
                 if let Some((needs_password, message)) = retry {
                     this.state.begin_extract();
                     if let Some(form) = this.state.extract_form_mut() {
@@ -3723,16 +4178,19 @@ impl LumenApp {
 
     fn on_sort_by_name(&mut self, _: &SortByName, _: &mut Window, cx: &mut Context<Self>) {
         self.state.apply_sort(SortKey::Name);
+        self.schedule_settings_save(cx);
         cx.notify();
     }
 
     fn on_sort_by_size(&mut self, _: &SortBySize, _: &mut Window, cx: &mut Context<Self>) {
         self.state.apply_sort(SortKey::Size);
+        self.schedule_settings_save(cx);
         cx.notify();
     }
 
     fn on_sort_by_modified(&mut self, _: &SortByModified, _: &mut Window, cx: &mut Context<Self>) {
         self.state.apply_sort(SortKey::Modified);
+        self.schedule_settings_save(cx);
         cx.notify();
     }
 
@@ -3742,7 +4200,8 @@ impl LumenApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.sort.folders_first = !self.state.sort.folders_first;
+        self.state.toggle_folders_first();
+        self.schedule_settings_save(cx);
         cx.notify();
     }
 
@@ -3788,6 +4247,7 @@ impl LumenApp {
 
     fn on_toggle_inspector(&mut self, _: &ToggleInspector, _: &mut Window, cx: &mut Context<Self>) {
         self.state.toggle_inspector();
+        self.schedule_settings_save(cx);
         cx.notify();
     }
 
@@ -3798,11 +4258,13 @@ impl LumenApp {
 
     fn on_view_icons(&mut self, _: &ViewIcons, _: &mut Window, cx: &mut Context<Self>) {
         self.state.set_view_mode(ViewMode::Icons);
+        self.schedule_settings_save(cx);
         cx.notify();
     }
 
     fn on_view_list(&mut self, _: &ViewList, _: &mut Window, cx: &mut Context<Self>) {
         self.state.set_view_mode(ViewMode::List);
+        self.schedule_settings_save(cx);
         cx.notify();
     }
 
@@ -3918,6 +4380,12 @@ impl Render for LumenApp {
             .on_action(cx.listener(Self::on_new_action))
             .on_action(cx.listener(Self::on_toggle_inspector))
             .on_action(cx.listener(Self::on_toggle_tasks))
+            .on_action(cx.listener(Self::on_verify_action))
+            .on_action(cx.listener(Self::on_format_zip))
+            .on_action(cx.listener(Self::on_format_sevenz))
+            .on_action(cx.listener(Self::on_toggle_create_encrypt))
+            .on_action(cx.listener(Self::on_toggle_create_verify))
+            .on_action(cx.listener(Self::on_cancel_tasks))
             .on_action(cx.listener(Self::on_view_icons))
             .on_action(cx.listener(Self::on_view_list))
             .on_action(cx.listener(Self::on_select_all))
@@ -4163,6 +4631,12 @@ fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("cmd-w", CloseArchive, None),
             KeyBinding::new("cmd-alt-i", ToggleInspector, None),
             KeyBinding::new("cmd-t", ToggleTaskCenter, None),
+            KeyBinding::new("cmd-shift-t", VerifyArchive, None),
+            KeyBinding::new("alt-z", FormatZip, None),
+            KeyBinding::new("alt-7", FormatSevenZ, None),
+            KeyBinding::new("alt-e", ToggleCreateEncrypt, None),
+            KeyBinding::new("alt-v", ToggleCreateVerify, None),
+            KeyBinding::new("cmd-shift-x", CancelTasks, None),
             KeyBinding::new("cmd-1", ViewIcons, None),
             KeyBinding::new("cmd-2", ViewList, None),
             KeyBinding::new("cmd-up", GoUpAction, None),
@@ -4186,6 +4660,12 @@ fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-w", CloseArchive, None),
             KeyBinding::new("ctrl-alt-i", ToggleInspector, None),
             KeyBinding::new("ctrl-t", ToggleTaskCenter, None),
+            KeyBinding::new("ctrl-shift-t", VerifyArchive, None),
+            KeyBinding::new("alt-z", FormatZip, None),
+            KeyBinding::new("alt-7", FormatSevenZ, None),
+            KeyBinding::new("alt-e", ToggleCreateEncrypt, None),
+            KeyBinding::new("alt-v", ToggleCreateVerify, None),
+            KeyBinding::new("ctrl-shift-x", CancelTasks, None),
             KeyBinding::new("ctrl-1", ViewIcons, None),
             KeyBinding::new("ctrl-2", ViewList, None),
             KeyBinding::new("alt-up", GoUpAction, None),
