@@ -1,0 +1,9 @@
+== cargo fmt --all -- --check
+exit=0
+
+== clippy（core/archive/platform/ui，-D warnings）
+Finished dev profile，无 warning/error（exit=0）
+
+== cargo test --workspace --all-targets
+本沙箱无法构建 lumen 二进制（gpui_platform 的 font-kit → yeslogic-fontconfig-sys 需要 pkg-config/fontconfig 开发文件，环境缺失）。
+改为分 crate 执行：core 71 / archive 111 / platform 11 / ui 49 = 242 passed, 0 failed。

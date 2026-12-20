@@ -1,0 +1,14 @@
+== 变更范围（相对 HEAD 1bcdc9b v0.1.0-beta.2）
+ crates/lumen-ui/src/lib.rs   |   3 +
+ crates/lumen-ui/src/root.rs  | 720 +++++++++++++------------------------------
+ crates/lumen-ui/src/state.rs | 256 ++-------------
+ docs/architecture.md         |   5 +-
+ docs/e2e.md                  |  51 ++-
+ docs/win11-report-fixes.md   |  19 +-
+ tests/e2e/run_e2e.py         | 101 ++++++
+ 7 files changed, 400 insertions(+), 755 deletions(-)
+
+== 源文件树 SHA-256（crates + docs + workflows）
+9919c3144c9bc296d3b597421e5d82830d4e48b0b803af262858d2656c2041bf  -
+== Cargo.lock
+2974bfe5f524aff4f547746a4309200356379960d96a9d48b3d240059241a46f  Cargo.lock

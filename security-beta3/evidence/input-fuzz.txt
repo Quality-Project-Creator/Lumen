@@ -1,0 +1,15 @@
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 3.34s
+[1m[92m     Running[0m tests/input_fuzz.rs (/workspace/Lumen-o8bcvmze/target/debug/build/lumen-audit-beta3/3c796367ab875043/out/input_fuzz-3c796367ab875043)
+running 8 tests
+test empty_and_tiny_texts_are_safe ... ok
+test marked_range_is_cleared_by_replace_but_not_by_delete ... ok
+test bidi_and_control_characters_are_stored_verbatim ... ok
+test reversed_and_out_of_range_utf16_ranges_do_not_corrupt ... ok
+test selected_text_never_leaks_beyond_selection ... ok
+test utf16_offsets_inside_surrogate_pairs_are_clamped ... ok
+input fuzz: 72000 ops, 0 panics
+test fuzz_editing_never_panics_and_keeps_invariants ... ok
+单次编辑耗时：6 万字符 4.38 ms，60 万字符 43.55 ms，比值 9.9x（debug 构建）
+60 万字符单次按键：40.57 ms
+test paste_of_one_megabyte_stays_linear_and_bounded ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.40s

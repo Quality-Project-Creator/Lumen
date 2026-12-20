@@ -1,0 +1,12 @@
+== 环境
+Linux team-10-z6vfl 6.18.5 #1 SMP Wed Jan 28 20:01:07 UTC 2026 x86_64 GNU/Linux
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+NAME="Debian GNU/Linux"
+VERSION_ID="13"
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+cargo-deny 0.22.3
+zig(仅作 C linker): clang version 21.1.0
+
+== 说明：沙箱内无 cc/pkg-config，审计用 rustup 自带 rust-lld + zig cc 作为 linker,
+   仅为本地构建测试，不修改被测仓库任何文件。

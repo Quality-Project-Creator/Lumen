@@ -1,0 +1,2930 @@
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'ashpd'[0m
+   [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:19:1
+   [0m[36m│[0m  
+[0m[36m19[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mashpd 0.13.13 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m20[0m [0m[36m│[0m [0m[33m│[0m [0m[33mashpd 0.14.3 registry+https://github.com/rust-lang/crates.io-index[0m
+   [0m[36m│[0m [0m[33m╰[0m[0m[33m──────────────────────────────────────────────────────────────────┘ lock entries[0m
+   [0m[36m│[0m  
+   [0m[36m├[0m ashpd v0.13.13
+     └── gpui_platform_linux v0.3.0
+         └── gpui_platform v0.3.0
+             └── lumen v0.1.0-beta.2
+   [0m[36m├[0m ashpd v0.14.3
+     └── oo7 v0.7.3
+         └── gpui_platform_linux v0.3.0
+             └── gpui_platform v0.3.0
+                 └── lumen v0.1.0-beta.2
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'font-types'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:128:1
+    [0m[36m│[0m  
+[0m[36m128[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mfont-types 0.11.3 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m129[0m [0m[36m│[0m [0m[33m│[0m [0m[33mfont-types 0.12.7 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m───────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m font-types v0.11.3
+      └── read-fonts v0.37.0
+          ├── harfrust v0.5.2
+          │   └── cosmic-text v0.19.0
+          │       └── gpui_renderer_wgpu v0.3.0
+          │           ├── gpui_platform_linux v0.3.0
+          │           │   └── gpui_platform v0.3.0
+          │           │       └── lumen v0.1.0-beta.2
+          │           └── gpui_platform_web v0.3.0
+          │               └── gpui_platform v0.3.0 (*)
+          └── skrifa v0.40.0
+              └── cosmic-text v0.19.0 (*)
+    [0m[36m├[0m font-types v0.12.7
+      ├── read-fonts v0.41.0
+      │   ├── harfrust v0.12.0
+      │   │   └── usvg v0.49.0
+      │   │       ├── gpui v0.3.0
+      │   │       │   ├── gpui_platform v0.3.0
+      │   │       │   │   └── lumen v0.1.0-beta.2
+      │   │       │   ├── gpui_platform_apple v0.3.0
+      │   │       │   │   ├── gpui_platform_ios v0.3.0
+      │   │       │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │       │   │   └── gpui_platform_macos v0.3.0
+      │   │       │   │       └── gpui_platform v0.3.0 (*)
+      │   │       │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │       │   ├── gpui_platform_linux v0.3.0
+      │   │       │   │   └── gpui_platform v0.3.0 (*)
+      │   │       │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │       │   ├── gpui_platform_web v0.3.0
+      │   │       │   │   └── gpui_platform v0.3.0 (*)
+      │   │       │   ├── gpui_platform_windows v0.3.0
+      │   │       │   │   └── gpui_platform v0.3.0 (*)
+      │   │       │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │       │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │       │   ├── gpui_renderer_wgpu v0.3.0
+      │   │       │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │       │   │   └── gpui_platform_web v0.3.0 (*)
+      │   │       │   ├── lumen v0.1.0-beta.2 (*)
+      │   │       │   └── lumen-ui v0.1.0-beta.2
+      │   │       │       └── lumen v0.1.0-beta.2 (*)
+      │   │       └── resvg v0.49.0
+      │   │           └── gpui v0.3.0 (*)
+      │   └── skrifa v0.44.0
+      │       └── usvg v0.49.0 (*)
+      └── read-fonts v0.47.0
+          └── skrifa v0.50.0
+              └── swash v0.2.11
+                  ├── cosmic-text v0.19.0
+                  │   └── gpui_renderer_wgpu v0.3.0 (*)
+                  └── gpui_renderer_wgpu v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'fontdb'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:131:1
+    [0m[36m│[0m  
+[0m[36m131[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mfontdb 0.23.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m132[0m [0m[36m│[0m [0m[33m│[0m [0m[33mfontdb 0.24.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m───────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m fontdb v0.23.0
+      └── cosmic-text v0.19.0
+          └── gpui_renderer_wgpu v0.3.0
+              ├── gpui_platform_linux v0.3.0
+              │   └── gpui_platform v0.3.0
+              │       └── lumen v0.1.0-beta.2
+              └── gpui_platform_web v0.3.0
+                  └── gpui_platform v0.3.0 (*)
+    [0m[36m├[0m fontdb v0.24.0
+      └── usvg v0.49.0
+          ├── gpui v0.3.0
+          │   ├── gpui_platform v0.3.0
+          │   │   └── lumen v0.1.0-beta.2
+          │   ├── gpui_platform_apple v0.3.0
+          │   │   ├── gpui_platform_ios v0.3.0
+          │   │   │   └── gpui_platform v0.3.0 (*)
+          │   │   └── gpui_platform_macos v0.3.0
+          │   │       └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_ios v0.3.0 (*)
+          │   ├── gpui_platform_linux v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_macos v0.3.0 (*)
+          │   ├── gpui_platform_web v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_windows v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_renderer_d3d11 v0.3.0
+          │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   ├── gpui_renderer_wgpu v0.3.0
+          │   │   ├── gpui_platform_linux v0.3.0 (*)
+          │   │   └── gpui_platform_web v0.3.0 (*)
+          │   ├── lumen v0.1.0-beta.2 (*)
+          │   └── lumen-ui v0.1.0-beta.2
+          │       └── lumen v0.1.0-beta.2 (*)
+          └── resvg v0.49.0
+              └── gpui v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'getrandom'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:149:1
+    [0m[36m│[0m  
+[0m[36m149[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mgetrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m150[0m [0m[36m│[0m [0m[33m│[0m [0m[33mgetrandom 0.4.4 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m getrandom v0.3.4
+      ├── gpui v0.3.0
+      │   ├── gpui_platform v0.3.0
+      │   │   └── lumen v0.1.0-beta.2
+      │   ├── gpui_platform_apple v0.3.0
+      │   │   ├── gpui_platform_ios v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   └── gpui_platform_macos v0.3.0
+      │   │       └── gpui_platform v0.3.0 (*)
+      │   ├── gpui_platform_ios v0.3.0 (*)
+      │   ├── gpui_platform_linux v0.3.0
+      │   │   └── gpui_platform v0.3.0 (*)
+      │   ├── gpui_platform_macos v0.3.0 (*)
+      │   ├── gpui_platform_web v0.3.0
+      │   │   └── gpui_platform v0.3.0 (*)
+      │   ├── gpui_platform_windows v0.3.0
+      │   │   └── gpui_platform v0.3.0 (*)
+      │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   ├── gpui_renderer_wgpu v0.3.0
+      │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   └── gpui_platform_web v0.3.0 (*)
+      │   ├── lumen v0.1.0-beta.2 (*)
+      │   └── lumen-ui v0.1.0-beta.2
+      │       └── lumen v0.1.0-beta.2 (*)
+      └── rand_core v0.9.5
+          ├── rand v0.9.5
+          │   ├── gpui v0.3.0 (*)
+          │   ├── gpui_platform_windows v0.3.0 (*)
+          │   ├── gpui_scheduler v0.3.0
+          │   │   ├── gpui v0.3.0 (*)
+          │   │   ├── gpui_platform_macos v0.3.0 (*)
+          │   │   ├── gpui_platform_web v0.3.0 (*)
+          │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   └── num-bigint-dig v0.9.1
+          │       └── oo7 v0.7.3
+          │           └── gpui_platform_linux v0.3.0 (*)
+          └── rand_chacha v0.9.0
+              └── rand v0.9.5 (*)
+    [0m[36m├[0m getrandom v0.4.4
+      ├── ahash v0.8.17
+      │   └── zed-xim v0.3.0
+      │       └── gpui_platform_linux v0.3.0
+      │           └── gpui_platform v0.3.0
+      │               └── lumen v0.1.0-beta.2
+      ├── ashpd v0.13.13
+      │   └── gpui_platform_linux v0.3.0 (*)
+      ├── ashpd v0.14.3
+      │   └── oo7 v0.7.3
+      │       └── gpui_platform_linux v0.3.0 (*)
+      ├── const-random-macro v0.1.18
+      │   └── const-random v0.1.20
+      │       └── ahash v0.8.17 (*)
+      ├── oo7 v0.7.3 (*)
+      ├── sevenz-rust2 v0.28.0
+      │   └── lumen-archive v0.1.0-beta.2
+      │       ├── lumen v0.1.0-beta.2 (*)
+      │       └── lumen-ui v0.1.0-beta.2
+      │           └── lumen v0.1.0-beta.2 (*)
+      ├── tempfile v3.27.0
+      │   ├── cbindgen v0.28.0
+      │   │   └── (build) gpui_platform_apple v0.3.0
+      │   │       ├── gpui_platform_ios v0.3.0
+      │   │       │   └── gpui_platform v0.3.0 (*)
+      │   │       └── gpui_platform_macos v0.3.0
+      │   │           └── gpui_platform v0.3.0 (*)
+      │   ├── lumen-archive v0.1.0-beta.2 (*)
+      │   ├── (dev) lumen-platform v0.1.0-beta.2
+      │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │   ├── (dev) lumen-ui v0.1.0-beta.2 (*)
+      │   └── uds_windows v1.2.1
+      │       ├── zbus v5.19.0
+      │       │   ├── accesskit_unix v0.22.1
+      │       │   │   └── gpui_platform_linux v0.3.0 (*)
+      │       │   ├── ashpd v0.13.13 (*)
+      │       │   ├── atspi-common v0.13.0
+      │       │   │   ├── accesskit_atspi_common v0.19.1
+      │       │   │   │   └── accesskit_unix v0.22.1 (*)
+      │       │   │   ├── atspi v0.29.0
+      │       │   │   │   └── accesskit_unix v0.22.1 (*)
+      │       │   │   └── atspi-proxies v0.13.0
+      │       │   │       └── atspi v0.29.0 (*)
+      │       │   └── atspi-proxies v0.13.0 (*)
+      │       └── zbus v6.6.0
+      │           ├── ashpd v0.14.3 (*)
+      │           ├── notify-rust v4.19.0
+      │           │   └── gpui_platform_linux v0.3.0 (*)
+      │           └── oo7 v0.7.3 (*)
+      ├── uuid v1.29.3
+      │   ├── accesskit v0.24.1
+      │   │   ├── accesskit_atspi_common v0.19.1 (*)
+      │   │   ├── accesskit_consumer v0.38.0
+      │   │   │   ├── accesskit_atspi_common v0.19.1 (*)
+      │   │   │   ├── accesskit_macos v0.26.3
+      │   │   │   │   └── gpui_platform_macos v0.3.0 (*)
+      │   │   │   └── accesskit_windows v0.34.0
+      │   │   │       └── gpui_platform_windows v0.3.0
+      │   │   │           └── gpui_platform v0.3.0 (*)
+      │   │   ├── accesskit_macos v0.26.3 (*)
+      │   │   ├── accesskit_unix v0.22.1 (*)
+      │   │   ├── accesskit_windows v0.34.0 (*)
+      │   │   ├── gpui v0.3.0
+      │   │   │   ├── gpui_platform v0.3.0 (*)
+      │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   │   ├── gpui_platform_web v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   ├── gpui_platform_windows v0.3.0 (*)
+      │   │   │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │   │   ├── gpui_renderer_wgpu v0.3.0
+      │   │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   │   └── gpui_platform_web v0.3.0 (*)
+      │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   ├── gpui v0.3.0 (*)
+      │   ├── gpui_platform_ios v0.3.0 (*)
+      │   ├── gpui_platform_linux v0.3.0 (*)
+      │   ├── gpui_platform_macos v0.3.0 (*)
+      │   ├── gpui_platform_web v0.3.0 (*)
+      │   ├── gpui_platform_windows v0.3.0 (*)
+      │   ├── mac-notification-sys v0.6.16
+      │   │   └── notify-rust v4.19.0 (*)
+      │   ├── zbus v5.19.0 (*)
+      │   └── zbus v6.6.0 (*)
+      └── zip v9.9.0
+          └── lumen-archive v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'harfrust'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:176:1
+    [0m[36m│[0m  
+[0m[36m176[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mharfrust 0.5.2 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m177[0m [0m[36m│[0m [0m[33m│[0m [0m[33mharfrust 0.12.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m harfrust v0.5.2
+      └── cosmic-text v0.19.0
+          └── gpui_renderer_wgpu v0.3.0
+              ├── gpui_platform_linux v0.3.0
+              │   └── gpui_platform v0.3.0
+              │       └── lumen v0.1.0-beta.2
+              └── gpui_platform_web v0.3.0
+                  └── gpui_platform v0.3.0 (*)
+    [0m[36m├[0m harfrust v0.12.0
+      └── usvg v0.49.0
+          ├── gpui v0.3.0
+          │   ├── gpui_platform v0.3.0
+          │   │   └── lumen v0.1.0-beta.2
+          │   ├── gpui_platform_apple v0.3.0
+          │   │   ├── gpui_platform_ios v0.3.0
+          │   │   │   └── gpui_platform v0.3.0 (*)
+          │   │   └── gpui_platform_macos v0.3.0
+          │   │       └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_ios v0.3.0 (*)
+          │   ├── gpui_platform_linux v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_macos v0.3.0 (*)
+          │   ├── gpui_platform_web v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_windows v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_renderer_d3d11 v0.3.0
+          │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   ├── gpui_renderer_wgpu v0.3.0
+          │   │   ├── gpui_platform_linux v0.3.0 (*)
+          │   │   └── gpui_platform_web v0.3.0 (*)
+          │   ├── lumen v0.1.0-beta.2 (*)
+          │   └── lumen-ui v0.1.0-beta.2
+          │       └── lumen v0.1.0-beta.2 (*)
+          └── resvg v0.49.0
+              └── gpui v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 3 duplicate entries for crate 'hashbrown'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:179:1
+    [0m[36m│[0m  
+[0m[36m179[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mhashbrown 0.14.5 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m180[0m [0m[36m│[0m [0m[33m│[0m [0m[33mhashbrown 0.16.1 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m181[0m [0m[36m│[0m [0m[33m│[0m [0m[33mhashbrown 0.17.2 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m──────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m hashbrown v0.14.5
+      └── zed-xim v0.3.0
+          └── gpui_platform_linux v0.3.0
+              └── gpui_platform v0.3.0
+                  └── lumen v0.1.0-beta.2
+    [0m[36m├[0m hashbrown v0.16.1
+      ├── accesskit_consumer v0.38.0
+      │   ├── accesskit_atspi_common v0.19.1
+      │   │   └── accesskit_unix v0.22.1
+      │   │       └── gpui_platform_linux v0.3.0
+      │   │           └── gpui_platform v0.3.0
+      │   │               └── lumen v0.1.0-beta.2
+      │   ├── accesskit_macos v0.26.3
+      │   │   └── gpui_platform_macos v0.3.0
+      │   │       └── gpui_platform v0.3.0 (*)
+      │   └── accesskit_windows v0.34.0
+      │       └── gpui_platform_windows v0.3.0
+      │           └── gpui_platform v0.3.0 (*)
+      ├── accesskit_macos v0.26.3 (*)
+      ├── accesskit_windows v0.34.0 (*)
+      └── gpu-allocator v0.28.0
+          └── wgpu-hal v31.0.1
+              ├── wgpu v31.0.1
+              │   └── gpui_renderer_wgpu v0.3.0
+              │       ├── gpui_platform_linux v0.3.0 (*)
+              │       └── gpui_platform_web v0.3.0
+              │           └── gpui_platform v0.3.0 (*)
+              ├── wgpu-core v31.0.1
+              │   └── wgpu v31.0.1 (*)
+              ├── wgpu-core-deps-apple v31.0.1
+              │   └── wgpu-core v31.0.1 (*)
+              ├── wgpu-core-deps-emscripten v31.0.1
+              │   └── wgpu-core v31.0.1 (*)
+              ├── wgpu-core-deps-linux-android-bsd v31.0.1
+              │   └── wgpu-core v31.0.1 (*)
+              ├── wgpu-core-deps-wasm v31.0.1
+              │   └── wgpu-core v31.0.1 (*)
+              └── wgpu-core-deps-windows v31.0.1
+                  └── wgpu-core v31.0.1 (*)
+    [0m[36m├[0m hashbrown v0.17.2
+      ├── indexmap v2.15.0
+      │   ├── cbindgen v0.28.0
+      │   │   └── (build) gpui_platform_apple v0.3.0
+      │   │       ├── gpui_platform_ios v0.3.0
+      │   │       │   └── gpui_platform v0.3.0
+      │   │       │       └── lumen v0.1.0-beta.2
+      │   │       └── gpui_platform_macos v0.3.0
+      │   │           └── gpui_platform v0.3.0 (*)
+      │   ├── naga v31.0.1
+      │   │   ├── wgpu-core v31.0.1
+      │   │   │   └── wgpu v31.0.1
+      │   │   │       └── gpui_renderer_wgpu v0.3.0
+      │   │   │           ├── gpui_platform_linux v0.3.0
+      │   │   │           │   └── gpui_platform v0.3.0 (*)
+      │   │   │           └── gpui_platform_web v0.3.0
+      │   │   │               └── gpui_platform v0.3.0 (*)
+      │   │   ├── wgpu-hal v31.0.1
+      │   │   │   ├── wgpu v31.0.1 (*)
+      │   │   │   ├── wgpu-core v31.0.1 (*)
+      │   │   │   ├── wgpu-core-deps-apple v31.0.1
+      │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   │   ├── wgpu-core-deps-emscripten v31.0.1
+      │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   │   ├── wgpu-core-deps-linux-android-bsd v31.0.1
+      │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   │   ├── wgpu-core-deps-wasm v31.0.1
+      │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   │   └── wgpu-core-deps-windows v31.0.1
+      │   │   │       └── wgpu-core v31.0.1 (*)
+      │   │   └── wgpu-naga-bridge v31.0.1
+      │   │       ├── wgpu-core v31.0.1 (*)
+      │   │       └── wgpu-hal v31.0.1 (*)
+      │   ├── naga-types v31.0.1
+      │   │   ├── naga v31.0.1 (*)
+      │   │   ├── wgpu-core v31.0.1 (*)
+      │   │   ├── wgpu-hal v31.0.1 (*)
+      │   │   └── wgpu-types v31.0.1
+      │   │       ├── wgpu v31.0.1 (*)
+      │   │       ├── wgpu-core v31.0.1 (*)
+      │   │       ├── wgpu-hal v31.0.1 (*)
+      │   │       └── wgpu-naga-bridge v31.0.1 (*)
+      │   ├── schemars v1.2.3
+      │   │   ├── gpui v0.3.0
+      │   │   │   ├── gpui_platform v0.3.0 (*)
+      │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   │   ├── gpui_platform_web v0.3.0 (*)
+      │   │   │   ├── gpui_platform_windows v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │   │   ├── gpui_renderer_wgpu v0.3.0 (*)
+      │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   └── lumen-ui v0.1.0-beta.2
+      │   │   │       └── lumen v0.1.0-beta.2 (*)
+      │   │   └── gpui_shared_string v0.3.0
+      │   │       └── gpui v0.3.0 (*)
+      │   ├── serde_json v1.0.157
+      │   │   ├── cbindgen v0.28.0 (*)
+      │   │   ├── gpui v0.3.0 (*)
+      │   │   ├── gpui_http_client v0.3.0
+      │   │   │   ├── gpui v0.3.0 (*)
+      │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   └── gpui_platform_web v0.3.0 (*)
+      │   │   ├── (build) gpui_platform_apple v0.3.0 (*)
+      │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   ├── lumen-core v0.1.0-beta.2
+      │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   ├── lumen-archive v0.1.0-beta.2
+      │   │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │   │   │   ├── lumen-platform v0.1.0-beta.2
+      │   │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │   │   └── schemars v1.2.3 (*)
+      │   ├── toml_edit v0.22.27
+      │   │   └── toml v0.8.23
+      │   │       └── cbindgen v0.28.0 (*)
+      │   ├── toml_edit v0.25.22+spec-1.1.0
+      │   │   └── proc-macro-crate v3.5.0
+      │   │       ├── zbus_macros v5.19.0
+      │   │       │   └── zbus v5.19.0
+      │   │       │       ├── accesskit_unix v0.22.1
+      │   │       │       │   └── gpui_platform_linux v0.3.0 (*)
+      │   │       │       ├── ashpd v0.13.13
+      │   │       │       │   └── gpui_platform_linux v0.3.0 (*)
+      │   │       │       ├── atspi-common v0.13.0
+      │   │       │       │   ├── accesskit_atspi_common v0.19.1
+      │   │       │       │   │   └── accesskit_unix v0.22.1 (*)
+      │   │       │       │   ├── atspi v0.29.0
+      │   │       │       │   │   └── accesskit_unix v0.22.1 (*)
+      │   │       │       │   └── atspi-proxies v0.13.0
+      │   │       │       │       └── atspi v0.29.0 (*)
+      │   │       │       └── atspi-proxies v0.13.0 (*)
+      │   │       └── zvariant_derive v5.15.1
+      │   │           └── zvariant v5.15.1
+      │   │               ├── accesskit_atspi_common v0.19.1 (*)
+      │   │               ├── atspi-common v0.13.0 (*)
+      │   │               ├── zbus v5.19.0 (*)
+      │   │               ├── zbus-lockstep v0.5.2
+      │   │               │   ├── atspi-common v0.13.0 (*)
+      │   │               │   └── zbus-lockstep-macros v0.5.2
+      │   │               │       └── atspi-common v0.13.0 (*)
+      │   │               ├── zbus-lockstep-macros v0.5.2 (*)
+      │   │               ├── zbus_macros v5.19.0 (*)
+      │   │               ├── zbus_names v4.3.5
+      │   │               │   ├── atspi-common v0.13.0 (*)
+      │   │               │   ├── zbus v5.19.0 (*)
+      │   │               │   ├── zbus_macros v5.19.0 (*)
+      │   │               │   └── zbus_xml v5.2.1
+      │   │               │       ├── zbus-lockstep v0.5.2 (*)
+      │   │               │       └── zbus-lockstep-macros v0.5.2 (*)
+      │   │               └── zbus_xml v5.2.1 (*)
+      │   ├── wgpu-core v31.0.1 (*)
+      │   └── zip v9.9.0
+      │       └── lumen-archive v0.1.0-beta.2 (*)
+      ├── naga v31.0.1 (*)
+      ├── naga-types v31.0.1 (*)
+      ├── wgpu v31.0.1 (*)
+      ├── wgpu-core v31.0.1 (*)
+      └── wgpu-hal v31.0.1 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'heck'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:183:1
+    [0m[36m│[0m  
+[0m[36m183[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mheck 0.4.1 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m184[0m [0m[36m│[0m [0m[33m│[0m [0m[33mheck 0.5.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m heck v0.4.1
+      └── cbindgen v0.28.0
+          └── (build) gpui_platform_apple v0.3.0
+              ├── gpui_platform_ios v0.3.0
+              │   └── gpui_platform v0.3.0
+              │       └── lumen v0.1.0-beta.2
+              └── gpui_platform_macos v0.3.0
+                  └── gpui_platform v0.3.0 (*)
+    [0m[36m├[0m heck v0.5.0
+      ├── gpui-macros v0.3.0
+      │   └── gpui v0.3.0
+      │       ├── gpui_platform v0.3.0
+      │       │   └── lumen v0.1.0-beta.2
+      │       ├── gpui_platform_apple v0.3.0
+      │       │   ├── gpui_platform_ios v0.3.0
+      │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   └── gpui_platform_macos v0.3.0
+      │       │       └── gpui_platform v0.3.0 (*)
+      │       ├── gpui_platform_ios v0.3.0 (*)
+      │       ├── gpui_platform_linux v0.3.0
+      │       │   └── gpui_platform v0.3.0 (*)
+      │       ├── gpui_platform_macos v0.3.0 (*)
+      │       ├── gpui_platform_web v0.3.0
+      │       │   └── gpui_platform v0.3.0 (*)
+      │       ├── gpui_platform_windows v0.3.0
+      │       │   └── gpui_platform v0.3.0 (*)
+      │       ├── gpui_renderer_d3d11 v0.3.0
+      │       │   └── gpui_platform_windows v0.3.0 (*)
+      │       ├── gpui_renderer_wgpu v0.3.0
+      │       │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   └── gpui_platform_web v0.3.0 (*)
+      │       ├── lumen v0.1.0-beta.2 (*)
+      │       └── lumen-ui v0.1.0-beta.2
+      │           └── lumen v0.1.0-beta.2 (*)
+      └── strum_macros v0.28.0
+          └── strum v0.28.0
+              ├── gpui v0.3.0 (*)
+              ├── gpui_platform_linux v0.3.0 (*)
+              └── gpui_platform_macos v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'jiff'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:215:1
+    [0m[36m│[0m  
+[0m[36m215[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mjiff 0.2.46 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m216[0m [0m[36m│[0m [0m[33m│[0m [0m[33mjiff 1.1.1 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m jiff v0.2.46
+      └── gpui v0.3.0
+          ├── gpui_platform v0.3.0
+          │   └── lumen v0.1.0-beta.2
+          ├── gpui_platform_apple v0.3.0
+          │   ├── gpui_platform_ios v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   └── gpui_platform_macos v0.3.0
+          │       └── gpui_platform v0.3.0 (*)
+          ├── gpui_platform_ios v0.3.0 (*)
+          ├── gpui_platform_linux v0.3.0
+          │   └── gpui_platform v0.3.0 (*)
+          ├── gpui_platform_macos v0.3.0 (*)
+          ├── gpui_platform_web v0.3.0
+          │   └── gpui_platform v0.3.0 (*)
+          ├── gpui_platform_windows v0.3.0
+          │   └── gpui_platform v0.3.0 (*)
+          ├── gpui_renderer_d3d11 v0.3.0
+          │   └── gpui_platform_windows v0.3.0 (*)
+          ├── gpui_renderer_wgpu v0.3.0
+          │   ├── gpui_platform_linux v0.3.0 (*)
+          │   └── gpui_platform_web v0.3.0 (*)
+          ├── lumen v0.1.0-beta.2 (*)
+          └── lumen-ui v0.1.0-beta.2
+              └── lumen v0.1.0-beta.2 (*)
+    [0m[36m├[0m jiff v1.1.1
+      └── trash v5.4.2
+          └── lumen-platform v0.1.0-beta.2
+              ├── lumen v0.1.0-beta.2
+              └── lumen-ui v0.1.0-beta.2
+                  └── lumen v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'jiff-core'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:217:1
+    [0m[36m│[0m  
+[0m[36m217[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mjiff-core 0.1.8 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m218[0m [0m[36m│[0m [0m[33m│[0m [0m[33mjiff-core 1.1.1 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m jiff-core v0.1.8
+      └── jiff v0.2.46
+          └── gpui v0.3.0
+              ├── gpui_platform v0.3.0
+              │   └── lumen v0.1.0-beta.2
+              ├── gpui_platform_apple v0.3.0
+              │   ├── gpui_platform_ios v0.3.0
+              │   │   └── gpui_platform v0.3.0 (*)
+              │   └── gpui_platform_macos v0.3.0
+              │       └── gpui_platform v0.3.0 (*)
+              ├── gpui_platform_ios v0.3.0 (*)
+              ├── gpui_platform_linux v0.3.0
+              │   └── gpui_platform v0.3.0 (*)
+              ├── gpui_platform_macos v0.3.0 (*)
+              ├── gpui_platform_web v0.3.0
+              │   └── gpui_platform v0.3.0 (*)
+              ├── gpui_platform_windows v0.3.0
+              │   └── gpui_platform v0.3.0 (*)
+              ├── gpui_renderer_d3d11 v0.3.0
+              │   └── gpui_platform_windows v0.3.0 (*)
+              ├── gpui_renderer_wgpu v0.3.0
+              │   ├── gpui_platform_linux v0.3.0 (*)
+              │   └── gpui_platform_web v0.3.0 (*)
+              ├── lumen v0.1.0-beta.2 (*)
+              └── lumen-ui v0.1.0-beta.2
+                  └── lumen v0.1.0-beta.2 (*)
+    [0m[36m├[0m jiff-core v1.1.1
+      └── jiff v1.1.1
+          └── trash v5.4.2
+              └── lumen-platform v0.1.0-beta.2
+                  ├── lumen v0.1.0-beta.2
+                  └── lumen-ui v0.1.0-beta.2
+                      └── lumen v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'miniz_oxide'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:260:1
+    [0m[36m│[0m  
+[0m[36m260[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mminiz_oxide 0.8.9 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m261[0m [0m[36m│[0m [0m[33m│[0m [0m[33mminiz_oxide 0.9.1 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m───────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m miniz_oxide v0.8.9
+      ├── exr v1.74.3
+      │   └── image v0.25.10
+      │       ├── gpui v0.3.0
+      │       │   ├── gpui_platform v0.3.0
+      │       │   │   └── lumen v0.1.0-beta.2
+      │       │   ├── gpui_platform_apple v0.3.0
+      │       │   │   ├── gpui_platform_ios v0.3.0
+      │       │   │   │   └── gpui_platform v0.3.0 (*)
+      │       │   │   └── gpui_platform_macos v0.3.0
+      │       │   │       └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_platform_ios v0.3.0 (*)
+      │       │   ├── gpui_platform_linux v0.3.0
+      │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   ├── gpui_platform_web v0.3.0
+      │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_platform_windows v0.3.0
+      │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_renderer_d3d11 v0.3.0
+      │       │   │   └── gpui_platform_windows v0.3.0 (*)
+      │       │   ├── gpui_renderer_wgpu v0.3.0
+      │       │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   │   └── gpui_platform_web v0.3.0 (*)
+      │       │   ├── lumen v0.1.0-beta.2 (*)
+      │       │   └── lumen-ui v0.1.0-beta.2
+      │       │       └── lumen v0.1.0-beta.2 (*)
+      │       ├── gpui_platform_apple v0.3.0 (*)
+      │       ├── gpui_platform_macos v0.3.0 (*)
+      │       └── gpui_platform_windows v0.3.0 (*)
+      └── png v0.18.1
+          ├── image v0.25.10 (*)
+          └── tiny-skia v0.12.0
+              └── resvg v0.49.0
+                  └── gpui v0.3.0 (*)
+    [0m[36m├[0m miniz_oxide v0.9.1
+      ├── backtrace v0.3.77
+      │   ├── gpui v0.3.0
+      │   │   ├── gpui_platform v0.3.0
+      │   │   │   └── lumen v0.1.0-beta.2
+      │   │   ├── gpui_platform_apple v0.3.0
+      │   │   │   ├── gpui_platform_ios v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   └── gpui_platform_macos v0.3.0
+      │   │   │       └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   ├── gpui_platform_linux v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   ├── gpui_platform_web v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_windows v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │   ├── gpui_renderer_wgpu v0.3.0
+      │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   └── gpui_platform_web v0.3.0 (*)
+      │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   └── lumen-ui v0.1.0-beta.2
+      │   │       └── lumen v0.1.0-beta.2 (*)
+      │   └── gpui_scheduler v0.3.0
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_platform_macos v0.3.0 (*)
+      │       ├── gpui_platform_web v0.3.0 (*)
+      │       └── gpui_platform_windows v0.3.0 (*)
+      └── flate2 v1.1.11
+          ├── (dev) lumen-archive v0.1.0-beta.2
+          │   ├── lumen v0.1.0-beta.2 (*)
+          │   └── lumen-ui v0.1.0-beta.2 (*)
+          ├── png v0.18.1
+          │   ├── image v0.25.10
+          │   │   ├── gpui v0.3.0 (*)
+          │   │   ├── gpui_platform_apple v0.3.0 (*)
+          │   │   ├── gpui_platform_macos v0.3.0 (*)
+          │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   └── tiny-skia v0.12.0
+          │       └── resvg v0.49.0
+          │           └── gpui v0.3.0 (*)
+          ├── tiff v0.11.3
+          │   └── image v0.25.10 (*)
+          ├── usvg v0.49.0
+          │   ├── gpui v0.3.0 (*)
+          │   └── resvg v0.49.0 (*)
+          └── zip v9.9.0
+              └── lumen-archive v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'objc2'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:283:1
+    [0m[36m│[0m  
+[0m[36m283[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mobjc2 0.5.3 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m284[0m [0m[36m│[0m [0m[33m│[0m [0m[33mobjc2 0.6.5 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m objc2 v0.5.3
+      ├── accesskit_macos v0.26.3
+      │   └── gpui_platform_macos v0.3.0
+      │       └── gpui_platform v0.3.0
+      │           └── lumen v0.1.0-beta.2
+      ├── objc2-app-kit v0.2.2
+      │   └── accesskit_macos v0.26.3 (*)
+      └── objc2-foundation v0.2.2
+          ├── accesskit_macos v0.26.3 (*)
+          └── objc2-app-kit v0.2.2 (*)
+    [0m[36m├[0m objc2 v0.6.5
+      ├── block2 v0.6.2
+      │   ├── dispatch2 v0.3.1
+      │   │   ├── gpui_platform_apple v0.3.0
+      │   │   │   ├── gpui_platform_ios v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0
+      │   │   │   │       └── lumen v0.1.0-beta.2
+      │   │   │   └── gpui_platform_macos v0.3.0
+      │   │   │       └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   ├── objc2-core-foundation v0.3.2
+      │   │   │   ├── gpui v0.3.0
+      │   │   │   │   ├── gpui_platform v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_linux v0.3.0
+      │   │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_web v0.3.0
+      │   │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_windows v0.3.0
+      │   │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │   │   │   ├── gpui_renderer_wgpu v0.3.0
+      │   │   │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   │   │   └── gpui_platform_web v0.3.0 (*)
+      │   │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   │   └── lumen-ui v0.1.0-beta.2
+      │   │   │   │       └── lumen v0.1.0-beta.2 (*)
+      │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   │   ├── objc2-app-kit v0.3.2
+      │   │   │   │   └── gpui_platform_macos v0.3.0 (*)
+      │   │   │   ├── objc2-core-graphics v0.3.2
+      │   │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   │   │   ├── objc2-quartz-core v0.3.2
+      │   │   │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   │   │   │   ├── objc2-app-kit v0.3.2 (*)
+      │   │   │   │   │   ├── objc2-ui-kit v0.3.2
+      │   │   │   │   │   │   └── gpui_platform_ios v0.3.0 (*)
+      │   │   │   │   │   ├── raw-window-metal v1.1.0
+      │   │   │   │   │   │   └── wgpu-hal v31.0.1
+      │   │   │   │   │   │       ├── wgpu v31.0.1
+      │   │   │   │   │   │       │   └── gpui_renderer_wgpu v0.3.0 (*)
+      │   │   │   │   │   │       ├── wgpu-core v31.0.1
+      │   │   │   │   │   │       │   └── wgpu v31.0.1 (*)
+      │   │   │   │   │   │       ├── wgpu-core-deps-apple v31.0.1
+      │   │   │   │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │   │   │   │       ├── wgpu-core-deps-emscripten v31.0.1
+      │   │   │   │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │   │   │   │       ├── wgpu-core-deps-linux-android-bsd v31.0.1
+      │   │   │   │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │   │   │   │       ├── wgpu-core-deps-wasm v31.0.1
+      │   │   │   │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │   │   │   │       └── wgpu-core-deps-windows v31.0.1
+      │   │   │   │   │   │           └── wgpu-core v31.0.1 (*)
+      │   │   │   │   │   └── wgpu-hal v31.0.1 (*)
+      │   │   │   │   └── wgpu-hal v31.0.1 (*)
+      │   │   │   ├── objc2-core-text v0.3.2
+      │   │   │   │   └── gpui_platform_apple v0.3.0 (*)
+      │   │   │   ├── objc2-core-video v0.3.2
+      │   │   │   │   ├── gpui v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   │   └── gpui_platform_macos v0.3.0 (*)
+      │   │   │   ├── objc2-foundation v0.3.2
+      │   │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   │   │   ├── mac-notification-sys v0.6.16
+      │   │   │   │   │   └── notify-rust v4.19.0
+      │   │   │   │   │       └── gpui_platform_linux v0.3.0 (*)
+      │   │   │   │   ├── objc2-app-kit v0.3.2 (*)
+      │   │   │   │   ├── objc2-metal v0.3.2
+      │   │   │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   │   │   ├── objc2-core-video v0.3.2 (*)
+      │   │   │   │   │   ├── objc2-quartz-core v0.3.2 (*)
+      │   │   │   │   │   └── wgpu-hal v31.0.1 (*)
+      │   │   │   │   ├── objc2-quartz-core v0.3.2 (*)
+      │   │   │   │   ├── objc2-ui-kit v0.3.2 (*)
+      │   │   │   │   ├── objc2-uniform-type-identifiers v0.3.2
+      │   │   │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   │   │   │   └── objc2-app-kit v0.3.2 (*)
+      │   │   │   │   ├── objc2-user-notifications v0.3.2
+      │   │   │   │   │   └── gpui_platform_macos v0.3.0 (*)
+      │   │   │   │   ├── raw-window-metal v1.1.0 (*)
+      │   │   │   │   ├── trash v5.4.2
+      │   │   │   │   │   └── lumen-platform v0.1.0-beta.2
+      │   │   │   │   │       ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   │   │       └── lumen-ui v0.1.0-beta.2 (*)
+      │   │   │   │   └── wgpu-hal v31.0.1 (*)
+      │   │   │   ├── objc2-metal v0.3.2 (*)
+      │   │   │   ├── objc2-quartz-core v0.3.2 (*)
+      │   │   │   ├── objc2-security v0.3.2
+      │   │   │   │   └── gpui_platform_apple v0.3.0 (*)
+      │   │   │   ├── objc2-ui-kit v0.3.2 (*)
+      │   │   │   ├── raw-window-metal v1.1.0 (*)
+      │   │   │   └── wgpu-hal v31.0.1 (*)
+      │   │   └── objc2-metal v0.3.2 (*)
+      │   ├── gpui_platform_apple v0.3.0 (*)
+      │   ├── gpui_platform_ios v0.3.0 (*)
+      │   ├── gpui_platform_macos v0.3.0 (*)
+      │   ├── objc2-app-kit v0.3.2 (*)
+      │   ├── objc2-core-foundation v0.3.2 (*)
+      │   ├── objc2-foundation v0.3.2 (*)
+      │   ├── objc2-metal v0.3.2 (*)
+      │   ├── objc2-ui-kit v0.3.2 (*)
+      │   ├── objc2-user-notifications v0.3.2 (*)
+      │   └── wgpu-hal v31.0.1 (*)
+      ├── dispatch2 v0.3.1 (*)
+      ├── gpui_platform_apple v0.3.0 (*)
+      ├── gpui_platform_ios v0.3.0 (*)
+      ├── gpui_platform_macos v0.3.0 (*)
+      ├── mac-notification-sys v0.6.16 (*)
+      ├── objc2-app-kit v0.3.2 (*)
+      ├── objc2-core-foundation v0.3.2 (*)
+      ├── objc2-core-graphics v0.3.2 (*)
+      ├── objc2-core-video v0.3.2 (*)
+      ├── objc2-foundation v0.3.2 (*)
+      ├── objc2-metal v0.3.2 (*)
+      ├── objc2-quartz-core v0.3.2 (*)
+      ├── objc2-ui-kit v0.3.2 (*)
+      ├── objc2-uniform-type-identifiers v0.3.2 (*)
+      ├── objc2-user-notifications v0.3.2 (*)
+      ├── raw-window-metal v1.1.0 (*)
+      ├── trash v5.4.2 (*)
+      └── wgpu-hal v31.0.1 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'objc2-app-kit'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:285:1
+    [0m[36m│[0m  
+[0m[36m285[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mobjc2-app-kit 0.2.2 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m286[0m [0m[36m│[0m [0m[33m│[0m [0m[33mobjc2-app-kit 0.3.2 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m objc2-app-kit v0.2.2
+      └── accesskit_macos v0.26.3
+          └── gpui_platform_macos v0.3.0
+              └── gpui_platform v0.3.0
+                  └── lumen v0.1.0-beta.2
+    [0m[36m├[0m objc2-app-kit v0.3.2
+      └── gpui_platform_macos v0.3.0
+          └── gpui_platform v0.3.0
+              └── lumen v0.1.0-beta.2
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'objc2-foundation'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:292:1
+    [0m[36m│[0m  
+[0m[36m292[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mobjc2-foundation 0.2.2 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m293[0m [0m[36m│[0m [0m[33m│[0m [0m[33mobjc2-foundation 0.3.2 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m────────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m objc2-foundation v0.2.2
+      ├── accesskit_macos v0.26.3
+      │   └── gpui_platform_macos v0.3.0
+      │       └── gpui_platform v0.3.0
+      │           └── lumen v0.1.0-beta.2
+      └── objc2-app-kit v0.2.2
+          └── accesskit_macos v0.26.3 (*)
+    [0m[36m├[0m objc2-foundation v0.3.2
+      ├── gpui_platform_apple v0.3.0
+      │   ├── gpui_platform_ios v0.3.0
+      │   │   └── gpui_platform v0.3.0
+      │   │       └── lumen v0.1.0-beta.2
+      │   └── gpui_platform_macos v0.3.0
+      │       └── gpui_platform v0.3.0 (*)
+      ├── gpui_platform_ios v0.3.0 (*)
+      ├── gpui_platform_macos v0.3.0 (*)
+      ├── mac-notification-sys v0.6.16
+      │   └── notify-rust v4.19.0
+      │       └── gpui_platform_linux v0.3.0
+      │           └── gpui_platform v0.3.0 (*)
+      ├── objc2-app-kit v0.3.2
+      │   └── gpui_platform_macos v0.3.0 (*)
+      ├── objc2-metal v0.3.2
+      │   ├── gpui_platform_apple v0.3.0 (*)
+      │   ├── objc2-core-video v0.3.2
+      │   │   ├── gpui v0.3.0
+      │   │   │   ├── gpui_platform v0.3.0 (*)
+      │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   │   ├── gpui_platform_web v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   ├── gpui_platform_windows v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │   │   ├── gpui_renderer_wgpu v0.3.0
+      │   │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   │   └── gpui_platform_web v0.3.0 (*)
+      │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   └── lumen-ui v0.1.0-beta.2
+      │   │   │       └── lumen v0.1.0-beta.2 (*)
+      │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   └── gpui_platform_macos v0.3.0 (*)
+      │   ├── objc2-quartz-core v0.3.2
+      │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   ├── objc2-app-kit v0.3.2 (*)
+      │   │   ├── objc2-ui-kit v0.3.2
+      │   │   │   └── gpui_platform_ios v0.3.0 (*)
+      │   │   ├── raw-window-metal v1.1.0
+      │   │   │   └── wgpu-hal v31.0.1
+      │   │   │       ├── wgpu v31.0.1
+      │   │   │       │   └── gpui_renderer_wgpu v0.3.0 (*)
+      │   │   │       ├── wgpu-core v31.0.1
+      │   │   │       │   └── wgpu v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-apple v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-emscripten v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-linux-android-bsd v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-wasm v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       └── wgpu-core-deps-windows v31.0.1
+      │   │   │           └── wgpu-core v31.0.1 (*)
+      │   │   └── wgpu-hal v31.0.1 (*)
+      │   └── wgpu-hal v31.0.1 (*)
+      ├── objc2-quartz-core v0.3.2 (*)
+      ├── objc2-ui-kit v0.3.2 (*)
+      ├── objc2-uniform-type-identifiers v0.3.2
+      │   ├── gpui_platform_macos v0.3.0 (*)
+      │   └── objc2-app-kit v0.3.2 (*)
+      ├── objc2-user-notifications v0.3.2
+      │   └── gpui_platform_macos v0.3.0 (*)
+      ├── raw-window-metal v1.1.0 (*)
+      ├── trash v5.4.2
+      │   └── lumen-platform v0.1.0-beta.2
+      │       ├── lumen v0.1.0-beta.2 (*)
+      │       └── lumen-ui v0.1.0-beta.2 (*)
+      └── wgpu-hal v31.0.1 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'r-efi'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:344:1
+    [0m[36m│[0m  
+[0m[36m344[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mr-efi 5.3.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m345[0m [0m[36m│[0m [0m[33m│[0m [0m[33mr-efi 7.2.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m r-efi v5.3.0
+      └── getrandom v0.3.4
+          ├── gpui v0.3.0
+          │   ├── gpui_platform v0.3.0
+          │   │   └── lumen v0.1.0-beta.2
+          │   ├── gpui_platform_apple v0.3.0
+          │   │   ├── gpui_platform_ios v0.3.0
+          │   │   │   └── gpui_platform v0.3.0 (*)
+          │   │   └── gpui_platform_macos v0.3.0
+          │   │       └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_ios v0.3.0 (*)
+          │   ├── gpui_platform_linux v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_macos v0.3.0 (*)
+          │   ├── gpui_platform_web v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_windows v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_renderer_d3d11 v0.3.0
+          │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   ├── gpui_renderer_wgpu v0.3.0
+          │   │   ├── gpui_platform_linux v0.3.0 (*)
+          │   │   └── gpui_platform_web v0.3.0 (*)
+          │   ├── lumen v0.1.0-beta.2 (*)
+          │   └── lumen-ui v0.1.0-beta.2
+          │       └── lumen v0.1.0-beta.2 (*)
+          └── rand_core v0.9.5
+              ├── rand v0.9.5
+              │   ├── gpui v0.3.0 (*)
+              │   ├── gpui_platform_windows v0.3.0 (*)
+              │   ├── gpui_scheduler v0.3.0
+              │   │   ├── gpui v0.3.0 (*)
+              │   │   ├── gpui_platform_macos v0.3.0 (*)
+              │   │   ├── gpui_platform_web v0.3.0 (*)
+              │   │   └── gpui_platform_windows v0.3.0 (*)
+              │   └── num-bigint-dig v0.9.1
+              │       └── oo7 v0.7.3
+              │           └── gpui_platform_linux v0.3.0 (*)
+              └── rand_chacha v0.9.0
+                  └── rand v0.9.5 (*)
+    [0m[36m├[0m r-efi v7.2.0
+      └── getrandom v0.4.4
+          ├── ahash v0.8.17
+          │   └── zed-xim v0.3.0
+          │       └── gpui_platform_linux v0.3.0
+          │           └── gpui_platform v0.3.0
+          │               └── lumen v0.1.0-beta.2
+          ├── ashpd v0.13.13
+          │   └── gpui_platform_linux v0.3.0 (*)
+          ├── ashpd v0.14.3
+          │   └── oo7 v0.7.3
+          │       └── gpui_platform_linux v0.3.0 (*)
+          ├── const-random-macro v0.1.18
+          │   └── const-random v0.1.20
+          │       └── ahash v0.8.17 (*)
+          ├── oo7 v0.7.3 (*)
+          ├── sevenz-rust2 v0.28.0
+          │   └── lumen-archive v0.1.0-beta.2
+          │       ├── lumen v0.1.0-beta.2 (*)
+          │       └── lumen-ui v0.1.0-beta.2
+          │           └── lumen v0.1.0-beta.2 (*)
+          ├── tempfile v3.27.0
+          │   ├── cbindgen v0.28.0
+          │   │   └── (build) gpui_platform_apple v0.3.0
+          │   │       ├── gpui_platform_ios v0.3.0
+          │   │       │   └── gpui_platform v0.3.0 (*)
+          │   │       └── gpui_platform_macos v0.3.0
+          │   │           └── gpui_platform v0.3.0 (*)
+          │   ├── lumen-archive v0.1.0-beta.2 (*)
+          │   ├── (dev) lumen-platform v0.1.0-beta.2
+          │   │   ├── lumen v0.1.0-beta.2 (*)
+          │   │   └── lumen-ui v0.1.0-beta.2 (*)
+          │   ├── (dev) lumen-ui v0.1.0-beta.2 (*)
+          │   └── uds_windows v1.2.1
+          │       ├── zbus v5.19.0
+          │       │   ├── accesskit_unix v0.22.1
+          │       │   │   └── gpui_platform_linux v0.3.0 (*)
+          │       │   ├── ashpd v0.13.13 (*)
+          │       │   ├── atspi-common v0.13.0
+          │       │   │   ├── accesskit_atspi_common v0.19.1
+          │       │   │   │   └── accesskit_unix v0.22.1 (*)
+          │       │   │   ├── atspi v0.29.0
+          │       │   │   │   └── accesskit_unix v0.22.1 (*)
+          │       │   │   └── atspi-proxies v0.13.0
+          │       │   │       └── atspi v0.29.0 (*)
+          │       │   └── atspi-proxies v0.13.0 (*)
+          │       └── zbus v6.6.0
+          │           ├── ashpd v0.14.3 (*)
+          │           ├── notify-rust v4.19.0
+          │           │   └── gpui_platform_linux v0.3.0 (*)
+          │           └── oo7 v0.7.3 (*)
+          ├── uuid v1.29.3
+          │   ├── accesskit v0.24.1
+          │   │   ├── accesskit_atspi_common v0.19.1 (*)
+          │   │   ├── accesskit_consumer v0.38.0
+          │   │   │   ├── accesskit_atspi_common v0.19.1 (*)
+          │   │   │   ├── accesskit_macos v0.26.3
+          │   │   │   │   └── gpui_platform_macos v0.3.0 (*)
+          │   │   │   └── accesskit_windows v0.34.0
+          │   │   │       └── gpui_platform_windows v0.3.0
+          │   │   │           └── gpui_platform v0.3.0 (*)
+          │   │   ├── accesskit_macos v0.26.3 (*)
+          │   │   ├── accesskit_unix v0.22.1 (*)
+          │   │   ├── accesskit_windows v0.34.0 (*)
+          │   │   ├── gpui v0.3.0
+          │   │   │   ├── gpui_platform v0.3.0 (*)
+          │   │   │   ├── gpui_platform_apple v0.3.0 (*)
+          │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+          │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+          │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+          │   │   │   ├── gpui_platform_web v0.3.0
+          │   │   │   │   └── gpui_platform v0.3.0 (*)
+          │   │   │   ├── gpui_platform_windows v0.3.0 (*)
+          │   │   │   ├── gpui_renderer_d3d11 v0.3.0
+          │   │   │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   │   │   ├── gpui_renderer_wgpu v0.3.0
+          │   │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+          │   │   │   │   └── gpui_platform_web v0.3.0 (*)
+          │   │   │   ├── lumen v0.1.0-beta.2 (*)
+          │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+          │   │   ├── gpui_platform_linux v0.3.0 (*)
+          │   │   ├── gpui_platform_macos v0.3.0 (*)
+          │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   ├── gpui v0.3.0 (*)
+          │   ├── gpui_platform_ios v0.3.0 (*)
+          │   ├── gpui_platform_linux v0.3.0 (*)
+          │   ├── gpui_platform_macos v0.3.0 (*)
+          │   ├── gpui_platform_web v0.3.0 (*)
+          │   ├── gpui_platform_windows v0.3.0 (*)
+          │   ├── mac-notification-sys v0.6.16
+          │   │   └── notify-rust v4.19.0 (*)
+          │   ├── zbus v5.19.0 (*)
+          │   └── zbus v6.6.0 (*)
+          └── zip v9.9.0
+              └── lumen-archive v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 3 duplicate entries for crate 'read-fonts'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:355:1
+    [0m[36m│[0m  
+[0m[36m355[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mread-fonts 0.37.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m356[0m [0m[36m│[0m [0m[33m│[0m [0m[33mread-fonts 0.41.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m357[0m [0m[36m│[0m [0m[33m│[0m [0m[33mread-fonts 0.47.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m───────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m read-fonts v0.37.0
+      ├── harfrust v0.5.2
+      │   └── cosmic-text v0.19.0
+      │       └── gpui_renderer_wgpu v0.3.0
+      │           ├── gpui_platform_linux v0.3.0
+      │           │   └── gpui_platform v0.3.0
+      │           │       └── lumen v0.1.0-beta.2
+      │           └── gpui_platform_web v0.3.0
+      │               └── gpui_platform v0.3.0 (*)
+      └── skrifa v0.40.0
+          └── cosmic-text v0.19.0 (*)
+    [0m[36m├[0m read-fonts v0.41.0
+      ├── harfrust v0.12.0
+      │   └── usvg v0.49.0
+      │       ├── gpui v0.3.0
+      │       │   ├── gpui_platform v0.3.0
+      │       │   │   └── lumen v0.1.0-beta.2
+      │       │   ├── gpui_platform_apple v0.3.0
+      │       │   │   ├── gpui_platform_ios v0.3.0
+      │       │   │   │   └── gpui_platform v0.3.0 (*)
+      │       │   │   └── gpui_platform_macos v0.3.0
+      │       │   │       └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_platform_ios v0.3.0 (*)
+      │       │   ├── gpui_platform_linux v0.3.0
+      │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   ├── gpui_platform_web v0.3.0
+      │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_platform_windows v0.3.0
+      │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   ├── gpui_renderer_d3d11 v0.3.0
+      │       │   │   └── gpui_platform_windows v0.3.0 (*)
+      │       │   ├── gpui_renderer_wgpu v0.3.0
+      │       │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   │   └── gpui_platform_web v0.3.0 (*)
+      │       │   ├── lumen v0.1.0-beta.2 (*)
+      │       │   └── lumen-ui v0.1.0-beta.2
+      │       │       └── lumen v0.1.0-beta.2 (*)
+      │       └── resvg v0.49.0
+      │           └── gpui v0.3.0 (*)
+      └── skrifa v0.44.0
+          └── usvg v0.49.0 (*)
+    [0m[36m├[0m read-fonts v0.47.0
+      └── skrifa v0.50.0
+          └── swash v0.2.11
+              ├── cosmic-text v0.19.0
+              │   └── gpui_renderer_wgpu v0.3.0
+              │       ├── gpui_platform_linux v0.3.0
+              │       │   └── gpui_platform v0.3.0
+              │       │       └── lumen v0.1.0-beta.2
+              │       └── gpui_platform_web v0.3.0
+              │           └── gpui_platform v0.3.0 (*)
+              └── gpui_renderer_wgpu v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'rustc-hash'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:370:1
+    [0m[36m│[0m  
+[0m[36m370[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mrustc-hash 1.1.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m371[0m [0m[36m│[0m [0m[33m│[0m [0m[33mrustc-hash 2.1.5 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m──────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m rustc-hash v1.1.0
+      ├── naga v31.0.1
+      │   ├── wgpu-core v31.0.1
+      │   │   └── wgpu v31.0.1
+      │   │       └── gpui_renderer_wgpu v0.3.0
+      │   │           ├── gpui_platform_linux v0.3.0
+      │   │           │   └── gpui_platform v0.3.0
+      │   │           │       └── lumen v0.1.0-beta.2
+      │   │           └── gpui_platform_web v0.3.0
+      │   │               └── gpui_platform v0.3.0 (*)
+      │   ├── wgpu-hal v31.0.1
+      │   │   ├── wgpu v31.0.1 (*)
+      │   │   ├── wgpu-core v31.0.1 (*)
+      │   │   ├── wgpu-core-deps-apple v31.0.1
+      │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   ├── wgpu-core-deps-emscripten v31.0.1
+      │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   ├── wgpu-core-deps-linux-android-bsd v31.0.1
+      │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   ├── wgpu-core-deps-wasm v31.0.1
+      │   │   │   └── wgpu-core v31.0.1 (*)
+      │   │   └── wgpu-core-deps-windows v31.0.1
+      │   │       └── wgpu-core v31.0.1 (*)
+      │   └── wgpu-naga-bridge v31.0.1
+      │       ├── wgpu-core v31.0.1 (*)
+      │       └── wgpu-hal v31.0.1 (*)
+      ├── naga-types v31.0.1
+      │   ├── naga v31.0.1 (*)
+      │   ├── wgpu-core v31.0.1 (*)
+      │   ├── wgpu-hal v31.0.1 (*)
+      │   └── wgpu-types v31.0.1
+      │       ├── wgpu v31.0.1 (*)
+      │       ├── wgpu-core v31.0.1 (*)
+      │       ├── wgpu-hal v31.0.1 (*)
+      │       └── wgpu-naga-bridge v31.0.1 (*)
+      └── wgpu-core v31.0.1 (*)
+    [0m[36m├[0m rustc-hash v2.1.5
+      ├── cosmic-text v0.19.0
+      │   └── gpui_renderer_wgpu v0.3.0
+      │       ├── gpui_platform_linux v0.3.0
+      │       │   └── gpui_platform v0.3.0
+      │       │       └── lumen v0.1.0-beta.2
+      │       └── gpui_platform_web v0.3.0
+      │           └── gpui_platform v0.3.0 (*)
+      ├── gpui_util v0.3.0
+      │   ├── gpui v0.3.0
+      │   │   ├── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_apple v0.3.0
+      │   │   │   ├── gpui_platform_ios v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   └── gpui_platform_macos v0.3.0
+      │   │   │       └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   ├── gpui_platform_web v0.3.0 (*)
+      │   │   ├── gpui_platform_windows v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │   ├── gpui_renderer_wgpu v0.3.0 (*)
+      │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   └── lumen-ui v0.1.0-beta.2
+      │   │       └── lumen v0.1.0-beta.2 (*)
+      │   ├── gpui_platform_apple v0.3.0 (*)
+      │   ├── gpui_platform_linux v0.3.0 (*)
+      │   ├── gpui_platform_macos v0.3.0 (*)
+      │   ├── gpui_platform_web v0.3.0 (*)
+      │   ├── gpui_platform_windows v0.3.0 (*)
+      │   ├── gpui_renderer_d3d11 v0.3.0 (*)
+      │   └── gpui_renderer_wgpu v0.3.0 (*)
+      └── taffy v0.16.1
+          └── gpui v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'serde_spanned'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:390:1
+    [0m[36m│[0m  
+[0m[36m390[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mserde_spanned 0.6.9 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m391[0m [0m[36m│[0m [0m[33m│[0m [0m[33mserde_spanned 1.1.3 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m serde_spanned v0.6.9
+      ├── toml v0.8.23
+      │   └── cbindgen v0.28.0
+      │       └── (build) gpui_platform_apple v0.3.0
+      │           ├── gpui_platform_ios v0.3.0
+      │           │   └── gpui_platform v0.3.0
+      │           │       └── lumen v0.1.0-beta.2
+      │           └── gpui_platform_macos v0.3.0
+      │               └── gpui_platform v0.3.0 (*)
+      └── toml_edit v0.22.27
+          └── toml v0.8.23 (*)
+    [0m[36m├[0m serde_spanned v1.1.3
+      └── toml v1.2.3+spec-1.1.0
+          └── embed-resource v3.0.12
+              └── (build) gpui v0.3.0
+                  ├── gpui_platform v0.3.0
+                  │   └── lumen v0.1.0-beta.2
+                  ├── gpui_platform_apple v0.3.0
+                  │   ├── gpui_platform_ios v0.3.0
+                  │   │   └── gpui_platform v0.3.0 (*)
+                  │   └── gpui_platform_macos v0.3.0
+                  │       └── gpui_platform v0.3.0 (*)
+                  ├── gpui_platform_ios v0.3.0 (*)
+                  ├── gpui_platform_linux v0.3.0
+                  │   └── gpui_platform v0.3.0 (*)
+                  ├── gpui_platform_macos v0.3.0 (*)
+                  ├── gpui_platform_web v0.3.0
+                  │   └── gpui_platform v0.3.0 (*)
+                  ├── gpui_platform_windows v0.3.0
+                  │   └── gpui_platform v0.3.0 (*)
+                  ├── gpui_renderer_d3d11 v0.3.0
+                  │   └── gpui_platform_windows v0.3.0 (*)
+                  ├── gpui_renderer_wgpu v0.3.0
+                  │   ├── gpui_platform_linux v0.3.0 (*)
+                  │   └── gpui_platform_web v0.3.0 (*)
+                  ├── lumen v0.1.0-beta.2 (*)
+                  └── lumen-ui v0.1.0-beta.2
+                      └── lumen v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 3 duplicate entries for crate 'skrifa'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:404:1
+    [0m[36m│[0m  
+[0m[36m404[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mskrifa 0.40.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m405[0m [0m[36m│[0m [0m[33m│[0m [0m[33mskrifa 0.44.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m406[0m [0m[36m│[0m [0m[33m│[0m [0m[33mskrifa 0.50.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m───────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m skrifa v0.40.0
+      └── cosmic-text v0.19.0
+          └── gpui_renderer_wgpu v0.3.0
+              ├── gpui_platform_linux v0.3.0
+              │   └── gpui_platform v0.3.0
+              │       └── lumen v0.1.0-beta.2
+              └── gpui_platform_web v0.3.0
+                  └── gpui_platform v0.3.0 (*)
+    [0m[36m├[0m skrifa v0.44.0
+      └── usvg v0.49.0
+          ├── gpui v0.3.0
+          │   ├── gpui_platform v0.3.0
+          │   │   └── lumen v0.1.0-beta.2
+          │   ├── gpui_platform_apple v0.3.0
+          │   │   ├── gpui_platform_ios v0.3.0
+          │   │   │   └── gpui_platform v0.3.0 (*)
+          │   │   └── gpui_platform_macos v0.3.0
+          │   │       └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_ios v0.3.0 (*)
+          │   ├── gpui_platform_linux v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_macos v0.3.0 (*)
+          │   ├── gpui_platform_web v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_platform_windows v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   ├── gpui_renderer_d3d11 v0.3.0
+          │   │   └── gpui_platform_windows v0.3.0 (*)
+          │   ├── gpui_renderer_wgpu v0.3.0
+          │   │   ├── gpui_platform_linux v0.3.0 (*)
+          │   │   └── gpui_platform_web v0.3.0 (*)
+          │   ├── lumen v0.1.0-beta.2 (*)
+          │   └── lumen-ui v0.1.0-beta.2
+          │       └── lumen v0.1.0-beta.2 (*)
+          └── resvg v0.49.0
+              └── gpui v0.3.0 (*)
+    [0m[36m├[0m skrifa v0.50.0
+      └── swash v0.2.11
+          ├── cosmic-text v0.19.0
+          │   └── gpui_renderer_wgpu v0.3.0
+          │       ├── gpui_platform_linux v0.3.0
+          │       │   └── gpui_platform v0.3.0
+          │       │       └── lumen v0.1.0-beta.2
+          │       └── gpui_platform_web v0.3.0
+          │           └── gpui_platform v0.3.0 (*)
+          └── gpui_renderer_wgpu v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[license-not-encountered][0m[1m: license was not encountered[0m
+   [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/deny.toml:26:6
+   [0m[36m│[0m
+[0m[36m26[0m [0m[36m│[0m     "[0m[33mNCSA[0m",
+   [0m[36m│[0m      [0m[33m━━━━[0m [0m[33munmatched license allowance[0m
+
+[0m[1m[38;5;11mwarning[license-not-encountered][0m[1m: license was not encountered[0m
+   [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/deny.toml:19:6
+   [0m[36m│[0m
+[0m[36m19[0m [0m[36m│[0m     "[0m[33mUnicode-DFS-2016[0m",
+   [0m[36m│[0m      [0m[33m━━━━━━━━━━━━━━━━[0m [0m[33munmatched license allowance[0m
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'spin'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:413:1
+    [0m[36m│[0m  
+[0m[36m413[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mspin 0.9.9 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m414[0m [0m[36m│[0m [0m[33m│[0m [0m[33mspin 0.10.1 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m spin v0.9.9
+      └── flume v0.12.0
+          └── gpui_scheduler v0.3.0
+              ├── gpui v0.3.0
+              │   ├── gpui_platform v0.3.0
+              │   │   └── lumen v0.1.0-beta.2
+              │   ├── gpui_platform_apple v0.3.0
+              │   │   ├── gpui_platform_ios v0.3.0
+              │   │   │   └── gpui_platform v0.3.0 (*)
+              │   │   └── gpui_platform_macos v0.3.0
+              │   │       └── gpui_platform v0.3.0 (*)
+              │   ├── gpui_platform_ios v0.3.0 (*)
+              │   ├── gpui_platform_linux v0.3.0
+              │   │   └── gpui_platform v0.3.0 (*)
+              │   ├── gpui_platform_macos v0.3.0 (*)
+              │   ├── gpui_platform_web v0.3.0
+              │   │   └── gpui_platform v0.3.0 (*)
+              │   ├── gpui_platform_windows v0.3.0
+              │   │   └── gpui_platform v0.3.0 (*)
+              │   ├── gpui_renderer_d3d11 v0.3.0
+              │   │   └── gpui_platform_windows v0.3.0 (*)
+              │   ├── gpui_renderer_wgpu v0.3.0
+              │   │   ├── gpui_platform_linux v0.3.0 (*)
+              │   │   └── gpui_platform_web v0.3.0 (*)
+              │   ├── lumen v0.1.0-beta.2 (*)
+              │   └── lumen-ui v0.1.0-beta.2
+              │       └── lumen v0.1.0-beta.2 (*)
+              ├── gpui_platform_macos v0.3.0 (*)
+              ├── gpui_platform_web v0.3.0 (*)
+              └── gpui_platform_windows v0.3.0 (*)
+    [0m[36m├[0m spin v0.10.1
+      └── gpui v0.3.0
+          ├── gpui_platform v0.3.0
+          │   └── lumen v0.1.0-beta.2
+          ├── gpui_platform_apple v0.3.0
+          │   ├── gpui_platform_ios v0.3.0
+          │   │   └── gpui_platform v0.3.0 (*)
+          │   └── gpui_platform_macos v0.3.0
+          │       └── gpui_platform v0.3.0 (*)
+          ├── gpui_platform_ios v0.3.0 (*)
+          ├── gpui_platform_linux v0.3.0
+          │   └── gpui_platform v0.3.0 (*)
+          ├── gpui_platform_macos v0.3.0 (*)
+          ├── gpui_platform_web v0.3.0
+          │   └── gpui_platform v0.3.0 (*)
+          ├── gpui_platform_windows v0.3.0
+          │   └── gpui_platform v0.3.0 (*)
+          ├── gpui_renderer_d3d11 v0.3.0
+          │   └── gpui_platform_windows v0.3.0 (*)
+          ├── gpui_renderer_wgpu v0.3.0
+          │   ├── gpui_platform_linux v0.3.0 (*)
+          │   └── gpui_platform_web v0.3.0 (*)
+          ├── lumen v0.1.0-beta.2 (*)
+          └── lumen-ui v0.1.0-beta.2
+              └── lumen v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'syn'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:425:1
+    [0m[36m│[0m  
+[0m[36m425[0m [0m[36m│[0m [0m[33m╭[0m [0m[33msyn 2.0.119 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m426[0m [0m[36m│[0m [0m[33m│[0m [0m[33msyn 3.0.10 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m syn v2.0.119
+      ├── cbindgen v0.28.0
+      │   └── (build) gpui_platform_apple v0.3.0
+      │       ├── gpui_platform_ios v0.3.0
+      │       │   └── gpui_platform v0.3.0
+      │       │       └── lumen v0.1.0-beta.2
+      │       └── gpui_platform_macos v0.3.0
+      │           └── gpui_platform v0.3.0 (*)
+      ├── derive_more-impl v2.1.1
+      │   └── derive_more v2.1.1
+      │       └── gpui v0.3.0
+      │           ├── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_apple v0.3.0 (*)
+      │           ├── gpui_platform_ios v0.3.0 (*)
+      │           ├── gpui_platform_linux v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_macos v0.3.0 (*)
+      │           ├── gpui_platform_web v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_windows v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_renderer_d3d11 v0.3.0
+      │           │   └── gpui_platform_windows v0.3.0 (*)
+      │           ├── gpui_renderer_wgpu v0.3.0
+      │           │   ├── gpui_platform_linux v0.3.0 (*)
+      │           │   └── gpui_platform_web v0.3.0 (*)
+      │           ├── lumen v0.1.0-beta.2 (*)
+      │           └── lumen-ui v0.1.0-beta.2
+      │               └── lumen v0.1.0-beta.2 (*)
+      ├── enumflags2_derive v0.7.12
+      │   └── enumflags2 v0.7.12
+      │       ├── ashpd v0.13.13
+      │       │   └── gpui_platform_linux v0.3.0 (*)
+      │       ├── atspi-common v0.13.0
+      │       │   ├── accesskit_atspi_common v0.19.1
+      │       │   │   └── accesskit_unix v0.22.1
+      │       │   │       └── gpui_platform_linux v0.3.0 (*)
+      │       │   ├── atspi v0.29.0
+      │       │   │   └── accesskit_unix v0.22.1 (*)
+      │       │   └── atspi-proxies v0.13.0
+      │       │       └── atspi v0.29.0 (*)
+      │       ├── zbus v5.19.0
+      │       │   ├── accesskit_unix v0.22.1 (*)
+      │       │   ├── ashpd v0.13.13 (*)
+      │       │   ├── atspi-common v0.13.0 (*)
+      │       │   └── atspi-proxies v0.13.0 (*)
+      │       └── zvariant v5.15.1
+      │           ├── accesskit_atspi_common v0.19.1 (*)
+      │           ├── atspi-common v0.13.0 (*)
+      │           ├── zbus v5.19.0 (*)
+      │           ├── zbus-lockstep v0.5.2
+      │           │   ├── atspi-common v0.13.0 (*)
+      │           │   └── zbus-lockstep-macros v0.5.2
+      │           │       └── atspi-common v0.13.0 (*)
+      │           ├── zbus-lockstep-macros v0.5.2 (*)
+      │           ├── zbus_macros v5.19.0
+      │           │   └── zbus v5.19.0 (*)
+      │           ├── zbus_names v4.3.5
+      │           │   ├── atspi-common v0.13.0 (*)
+      │           │   ├── zbus v5.19.0 (*)
+      │           │   ├── zbus_macros v5.19.0 (*)
+      │           │   └── zbus_xml v5.2.1
+      │           │       ├── zbus-lockstep v0.5.2 (*)
+      │           │       └── zbus-lockstep-macros v0.5.2 (*)
+      │           └── zbus_xml v5.2.1 (*)
+      ├── enumn v0.1.14
+      │   └── accesskit v0.24.1
+      │       ├── accesskit_atspi_common v0.19.1 (*)
+      │       ├── accesskit_consumer v0.38.0
+      │       │   ├── accesskit_atspi_common v0.19.1 (*)
+      │       │   ├── accesskit_macos v0.26.3
+      │       │   │   └── gpui_platform_macos v0.3.0 (*)
+      │       │   └── accesskit_windows v0.34.0
+      │       │       └── gpui_platform_windows v0.3.0 (*)
+      │       ├── accesskit_macos v0.26.3 (*)
+      │       ├── accesskit_unix v0.22.1 (*)
+      │       ├── accesskit_windows v0.34.0 (*)
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_platform_linux v0.3.0 (*)
+      │       ├── gpui_platform_macos v0.3.0 (*)
+      │       └── gpui_platform_windows v0.3.0 (*)
+      ├── gpui-macros v0.3.0
+      │   └── gpui v0.3.0 (*)
+      ├── gpui_derive_refineable v0.3.0
+      │   └── gpui_refineable v0.3.0
+      │       └── gpui v0.3.0 (*)
+      ├── jni-sys-macros v0.4.1
+      │   └── jni-sys v0.4.1
+      │       └── jni-sys v0.3.1
+      │           └── ndk-sys v0.6.0+11769913
+      │               └── wgpu-hal v31.0.1
+      │                   ├── wgpu v31.0.1
+      │                   │   └── gpui_renderer_wgpu v0.3.0 (*)
+      │                   ├── wgpu-core v31.0.1
+      │                   │   └── wgpu v31.0.1 (*)
+      │                   ├── wgpu-core-deps-apple v31.0.1
+      │                   │   └── wgpu-core v31.0.1 (*)
+      │                   ├── wgpu-core-deps-emscripten v31.0.1
+      │                   │   └── wgpu-core v31.0.1 (*)
+      │                   ├── wgpu-core-deps-linux-android-bsd v31.0.1
+      │                   │   └── wgpu-core v31.0.1 (*)
+      │                   ├── wgpu-core-deps-wasm v31.0.1
+      │                   │   └── wgpu-core v31.0.1 (*)
+      │                   └── wgpu-core-deps-windows v31.0.1
+      │                       └── wgpu-core v31.0.1 (*)
+      ├── multiversion-macros v0.8.1
+      │   └── multiversion v0.8.1
+      │       └── exr v1.74.3
+      │           └── image v0.25.10
+      │               ├── gpui v0.3.0 (*)
+      │               ├── gpui_platform_apple v0.3.0 (*)
+      │               ├── gpui_platform_macos v0.3.0 (*)
+      │               └── gpui_platform_windows v0.3.0 (*)
+      ├── phf_macros v0.13.1
+      │   └── phf v0.13.1
+      │       └── accesskit_atspi_common v0.19.1 (*)
+      ├── profiling-procmacros v1.0.18
+      │   └── profiling v1.0.18
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_renderer_wgpu v0.3.0 (*)
+      │       ├── wgpu v31.0.1 (*)
+      │       ├── wgpu-core v31.0.1 (*)
+      │       └── wgpu-hal v31.0.1 (*)
+      ├── strum_macros v0.28.0
+      │   └── strum v0.28.0
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_platform_linux v0.3.0 (*)
+      │       └── gpui_platform_macos v0.3.0 (*)
+      ├── windows-implement v0.60.2
+      │   └── windows-core v0.62.2
+      │       ├── accesskit_windows v0.34.0 (*)
+      │       ├── gpui_platform_windows v0.3.0 (*)
+      │       ├── wgpu-hal v31.0.1 (*)
+      │       ├── windows v0.62.2
+      │       │   ├── accesskit_windows v0.34.0 (*)
+      │       │   ├── gpu-allocator v0.28.0
+      │       │   │   └── wgpu-hal v31.0.1 (*)
+      │       │   ├── gpui v0.3.0 (*)
+      │       │   ├── gpui_platform_windows v0.3.0 (*)
+      │       │   ├── gpui_renderer_d3d11 v0.3.0 (*)
+      │       │   ├── tauri-winrt-notification v0.8.1
+      │       │   │   └── notify-rust v4.19.0
+      │       │   │       └── gpui_platform_linux v0.3.0 (*)
+      │       │   ├── trash v5.4.2
+      │       │   │   └── lumen-platform v0.1.0-beta.2
+      │       │   │       ├── lumen v0.1.0-beta.2 (*)
+      │       │   │       └── lumen-ui v0.1.0-beta.2 (*)
+      │       │   └── wgpu-hal v31.0.1 (*)
+      │       ├── windows-collections v0.3.2
+      │       │   └── windows v0.62.2 (*)
+      │       ├── windows-future v0.3.2
+      │       │   └── windows v0.62.2 (*)
+      │       └── windows-numerics v0.3.1
+      │           ├── gpui_platform_windows v0.3.0 (*)
+      │           └── windows v0.62.2 (*)
+      ├── windows-interface v0.59.3
+      │   └── windows-core v0.62.2 (*)
+      ├── zbus-lockstep-macros v0.5.2 (*)
+      ├── zerocopy-derive v0.8.66
+      │   └── zerocopy v0.8.66
+      │       ├── ahash v0.8.17
+      │       │   └── zed-xim v0.3.0
+      │       │       └── gpui_platform_linux v0.3.0 (*)
+      │       ├── half v2.7.1
+      │       │   ├── exr v1.74.3 (*)
+      │       │   ├── naga v31.0.1
+      │       │   │   ├── wgpu-core v31.0.1 (*)
+      │       │   │   ├── wgpu-hal v31.0.1 (*)
+      │       │   │   └── wgpu-naga-bridge v31.0.1
+      │       │   │       ├── wgpu-core v31.0.1 (*)
+      │       │   │       └── wgpu-hal v31.0.1 (*)
+      │       │   └── tiff v0.11.3
+      │       │       └── image v0.25.10 (*)
+      │       └── ppv-lite86 v0.2.21
+      │           └── rand_chacha v0.9.0
+      │               └── rand v0.9.5
+      │                   ├── gpui v0.3.0 (*)
+      │                   ├── gpui_platform_windows v0.3.0 (*)
+      │                   ├── gpui_scheduler v0.3.0
+      │                   │   ├── gpui v0.3.0 (*)
+      │                   │   ├── gpui_platform_macos v0.3.0 (*)
+      │                   │   ├── gpui_platform_web v0.3.0 (*)
+      │                   │   └── gpui_platform_windows v0.3.0 (*)
+      │                   └── num-bigint-dig v0.9.1
+      │                       └── oo7 v0.7.3
+      │                           └── gpui_platform_linux v0.3.0 (*)
+      └── zeroize_derive v1.5.0
+          └── zeroize v1.9.2
+              ├── aes v0.9.4
+              │   ├── oo7 v0.7.3 (*)
+              │   ├── sevenz-rust2 v0.28.0
+              │   │   └── lumen-archive v0.1.0-beta.2
+              │   │       ├── lumen v0.1.0-beta.2 (*)
+              │   │       └── lumen-ui v0.1.0-beta.2 (*)
+              │   └── zip v9.9.0
+              │       └── lumen-archive v0.1.0-beta.2 (*)
+              ├── block-buffer v0.12.2
+              │   └── digest v0.11.3
+              │       ├── hmac v0.13.0
+              │       │   ├── hkdf v0.13.0
+              │       │   │   └── oo7 v0.7.3 (*)
+              │       │   ├── pbkdf2 v0.13.0
+              │       │   │   ├── oo7 v0.7.3 (*)
+              │       │   │   └── zip v9.9.0 (*)
+              │       │   └── zip v9.9.0 (*)
+              │       ├── md-5 v0.11.0
+              │       │   └── oo7 v0.7.3 (*)
+              │       ├── pbkdf2 v0.13.0 (*)
+              │       ├── sha1 v0.11.0
+              │       │   └── zip v9.9.0 (*)
+              │       └── sha2 v0.11.3
+              │           ├── lzma-rust2 v0.26.1
+              │           │   ├── lumen-archive v0.1.0-beta.2 (*)
+              │           │   └── sevenz-rust2 v0.28.0 (*)
+              │           ├── oo7 v0.7.3 (*)
+              │           └── sevenz-rust2 v0.28.0 (*)
+              ├── cipher v0.5.2
+              │   ├── aes v0.9.4 (*)
+              │   └── cbc v0.2.1
+              │       ├── oo7 v0.7.3 (*)
+              │       └── sevenz-rust2 v0.28.0 (*)
+              ├── digest v0.11.3 (*)
+              ├── hybrid-array v0.4.16
+              │   ├── block-buffer v0.12.2 (*)
+              │   ├── block-padding v0.4.2
+              │   │   └── inout v0.2.6
+              │   │       └── cipher v0.5.2 (*)
+              │   ├── crypto-common v0.2.2
+              │   │   ├── cipher v0.5.2 (*)
+              │   │   └── digest v0.11.3 (*)
+              │   └── inout v0.2.6 (*)
+              ├── num-bigint-dig v0.9.1 (*)
+              ├── oo7 v0.7.3 (*)
+              └── zip v9.9.0 (*)
+    [0m[36m├[0m syn v3.0.10
+      ├── async-recursion v1.2.0
+      │   └── zbus v5.19.0
+      │       ├── accesskit_unix v0.22.1
+      │       │   └── gpui_platform_linux v0.3.0
+      │       │       └── gpui_platform v0.3.0
+      │       │           └── lumen v0.1.0-beta.2
+      │       ├── ashpd v0.13.13
+      │       │   └── gpui_platform_linux v0.3.0 (*)
+      │       ├── atspi-common v0.13.0
+      │       │   ├── accesskit_atspi_common v0.19.1
+      │       │   │   └── accesskit_unix v0.22.1 (*)
+      │       │   ├── atspi v0.29.0
+      │       │   │   └── accesskit_unix v0.22.1 (*)
+      │       │   └── atspi-proxies v0.13.0
+      │       │       └── atspi v0.29.0 (*)
+      │       └── atspi-proxies v0.13.0 (*)
+      ├── async-trait v0.1.92
+      │   ├── zbus v5.19.0 (*)
+      │   └── zbus v6.6.0
+      │       ├── ashpd v0.14.3
+      │       │   └── oo7 v0.7.3
+      │       │       └── gpui_platform_linux v0.3.0 (*)
+      │       ├── notify-rust v4.19.0
+      │       │   └── gpui_platform_linux v0.3.0 (*)
+      │       └── oo7 v0.7.3 (*)
+      ├── bytemuck_derive v1.12.1
+      │   └── bytemuck v1.25.2
+      │       ├── font-types v0.11.3
+      │       │   └── read-fonts v0.37.0
+      │       │       ├── harfrust v0.5.2
+      │       │       │   └── cosmic-text v0.19.0
+      │       │       │       └── gpui_renderer_wgpu v0.3.0
+      │       │       │           ├── gpui_platform_linux v0.3.0 (*)
+      │       │       │           └── gpui_platform_web v0.3.0
+      │       │       │               └── gpui_platform v0.3.0 (*)
+      │       │       └── skrifa v0.40.0
+      │       │           └── cosmic-text v0.19.0 (*)
+      │       ├── font-types v0.12.7
+      │       │   ├── read-fonts v0.41.0
+      │       │   │   ├── harfrust v0.12.0
+      │       │   │   │   └── usvg v0.49.0
+      │       │   │   │       ├── gpui v0.3.0
+      │       │   │   │       │   ├── gpui_platform v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_platform_apple v0.3.0
+      │       │   │   │       │   │   ├── gpui_platform_ios v0.3.0
+      │       │   │   │       │   │   │   └── gpui_platform v0.3.0 (*)
+      │       │   │   │       │   │   └── gpui_platform_macos v0.3.0
+      │       │   │   │       │   │       └── gpui_platform v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_platform_ios v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_platform_windows v0.3.0
+      │       │   │   │       │   │   └── gpui_platform v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_renderer_d3d11 v0.3.0
+      │       │   │   │       │   │   └── gpui_platform_windows v0.3.0 (*)
+      │       │   │   │       │   ├── gpui_renderer_wgpu v0.3.0 (*)
+      │       │   │   │       │   ├── lumen v0.1.0-beta.2 (*)
+      │       │   │   │       │   └── lumen-ui v0.1.0-beta.2
+      │       │   │   │       │       └── lumen v0.1.0-beta.2 (*)
+      │       │   │   │       └── resvg v0.49.0
+      │       │   │   │           └── gpui v0.3.0 (*)
+      │       │   │   └── skrifa v0.44.0
+      │       │   │       └── usvg v0.49.0 (*)
+      │       │   └── read-fonts v0.47.0
+      │       │       └── skrifa v0.50.0
+      │       │           └── swash v0.2.11
+      │       │               ├── cosmic-text v0.19.0 (*)
+      │       │               └── gpui_renderer_wgpu v0.3.0 (*)
+      │       ├── gpui_platform_linux v0.3.0 (*)
+      │       ├── gpui_renderer_wgpu v0.3.0 (*)
+      │       ├── harfrust v0.12.0 (*)
+      │       ├── harfrust v0.5.2 (*)
+      │       ├── image v0.25.10
+      │       │   ├── gpui v0.3.0 (*)
+      │       │   ├── gpui_platform_apple v0.3.0 (*)
+      │       │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   └── gpui_platform_windows v0.3.0 (*)
+      │       ├── naga-types v31.0.1
+      │       │   ├── naga v31.0.1
+      │       │   │   ├── wgpu-core v31.0.1
+      │       │   │   │   └── wgpu v31.0.1
+      │       │   │   │       └── gpui_renderer_wgpu v0.3.0 (*)
+      │       │   │   ├── wgpu-hal v31.0.1
+      │       │   │   │   ├── wgpu v31.0.1 (*)
+      │       │   │   │   ├── wgpu-core v31.0.1 (*)
+      │       │   │   │   ├── wgpu-core-deps-apple v31.0.1
+      │       │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │       │   │   │   ├── wgpu-core-deps-emscripten v31.0.1
+      │       │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │       │   │   │   ├── wgpu-core-deps-linux-android-bsd v31.0.1
+      │       │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │       │   │   │   ├── wgpu-core-deps-wasm v31.0.1
+      │       │   │   │   │   └── wgpu-core v31.0.1 (*)
+      │       │   │   │   └── wgpu-core-deps-windows v31.0.1
+      │       │   │   │       └── wgpu-core v31.0.1 (*)
+      │       │   │   └── wgpu-naga-bridge v31.0.1
+      │       │   │       ├── wgpu-core v31.0.1 (*)
+      │       │   │       └── wgpu-hal v31.0.1 (*)
+      │       │   ├── wgpu-core v31.0.1 (*)
+      │       │   ├── wgpu-hal v31.0.1 (*)
+      │       │   └── wgpu-types v31.0.1
+      │       │       ├── wgpu v31.0.1 (*)
+      │       │       ├── wgpu-core v31.0.1 (*)
+      │       │       ├── wgpu-hal v31.0.1 (*)
+      │       │       └── wgpu-naga-bridge v31.0.1 (*)
+      │       ├── qoi v0.4.1
+      │       │   └── image v0.25.10 (*)
+      │       ├── read-fonts v0.37.0 (*)
+      │       ├── read-fonts v0.41.0 (*)
+      │       ├── read-fonts v0.47.0 (*)
+      │       ├── resvg v0.49.0 (*)
+      │       ├── rgb v0.8.53
+      │       │   └── resvg v0.49.0 (*)
+      │       ├── skrifa v0.40.0 (*)
+      │       ├── skrifa v0.44.0 (*)
+      │       ├── skrifa v0.50.0 (*)
+      │       ├── tiny-skia v0.12.0
+      │       │   └── resvg v0.49.0 (*)
+      │       ├── tiny-skia-path v0.12.0
+      │       │   ├── gpui v0.3.0 (*)
+      │       │   ├── tiny-skia v0.12.0 (*)
+      │       │   └── usvg v0.49.0 (*)
+      │       ├── wgpu v31.0.1 (*)
+      │       ├── wgpu-core v31.0.1 (*)
+      │       ├── wgpu-hal v31.0.1 (*)
+      │       └── wgpu-types v31.0.1 (*)
+      ├── displaydoc v0.2.7
+      │   ├── icu_collections v2.4.0
+      │   │   ├── icu_normalizer v2.4.0
+      │   │   │   └── idna_adapter v1.2.2
+      │   │   │       └── idna v1.1.0
+      │   │   │           └── url v2.5.9
+      │   │   │               ├── gpui v0.3.0 (*)
+      │   │   │               ├── gpui_http_client v0.3.0
+      │   │   │               │   ├── gpui v0.3.0 (*)
+      │   │   │               │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │               │   └── gpui_platform_web v0.3.0 (*)
+      │   │   │               └── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── icu_properties v2.4.0
+      │   │   │   └── idna_adapter v1.2.2 (*)
+      │   │   └── icu_segmenter v2.4.0
+      │   │       └── gpui v0.3.0 (*)
+      │   ├── icu_locale_core v2.4.0
+      │   │   ├── icu_locale_fallback v2.4.0
+      │   │   │   └── icu_segmenter v2.4.0 (*)
+      │   │   ├── icu_properties v2.4.0 (*)
+      │   │   └── icu_provider v2.4.0
+      │   │       ├── icu_locale_fallback v2.4.0 (*)
+      │   │       ├── icu_normalizer v2.4.0 (*)
+      │   │       ├── icu_properties v2.4.0 (*)
+      │   │       └── icu_segmenter v2.4.0 (*)
+      │   ├── icu_properties v2.4.0 (*)
+      │   ├── icu_provider v2.4.0 (*)
+      │   ├── tinystr v0.8.5
+      │   │   ├── icu_locale_core v2.4.0 (*)
+      │   │   └── icu_locale_fallback v2.4.0 (*)
+      │   └── zerotrie v0.2.5
+      │       ├── icu_properties v2.4.0 (*)
+      │       ├── icu_provider v2.4.0 (*)
+      │       └── icu_segmenter v2.4.0 (*)
+      ├── foreign-types-macros v0.2.4
+      │   └── foreign-types v0.5.0
+      │       ├── core-graphics v0.24.0
+      │       │   ├── core-text v21.0.0
+      │       │   │   ├── gpui_platform_apple v0.3.0 (*)
+      │       │   │   └── zed-font-kit v0.3.0
+      │       │   │       ├── gpui_platform_apple v0.3.0 (*)
+      │       │   │       └── gpui_renderer_wgpu v0.3.0 (*)
+      │       │   ├── gpui_platform_apple v0.3.0 (*)
+      │       │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   └── zed-font-kit v0.3.0 (*)
+      │       ├── core-text v21.0.0 (*)
+      │       └── gpui_platform_macos v0.3.0 (*)
+      ├── futures-macro v0.3.34
+      │   └── futures-util v0.3.34
+      │       ├── accesskit_unix v0.22.1 (*)
+      │       ├── ashpd v0.13.13 (*)
+      │       ├── ashpd v0.14.3 (*)
+      │       ├── futures v0.3.34
+      │       │   ├── gpui v0.3.0 (*)
+      │       │   ├── gpui_http_client v0.3.0 (*)
+      │       │   ├── gpui_platform_apple v0.3.0 (*)
+      │       │   ├── gpui_platform_ios v0.3.0 (*)
+      │       │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   ├── gpui_platform_windows v0.3.0 (*)
+      │       │   ├── gpui_scheduler v0.3.0
+      │       │   │   ├── gpui v0.3.0 (*)
+      │       │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   │   └── gpui_platform_windows v0.3.0 (*)
+      │       │   └── wasm_thread v0.3.3
+      │       │       ├── gpui_platform_web v0.3.0 (*)
+      │       │       └── gpui_scheduler v0.3.0 (*)
+      │       ├── futures-executor v0.3.34
+      │       │   └── futures v0.3.34 (*)
+      │       ├── js-sys v0.3.107
+      │       │   ├── getrandom v0.3.4
+      │       │   │   ├── gpui v0.3.0 (*)
+      │       │   │   └── rand_core v0.9.5
+      │       │   │       ├── rand v0.9.5
+      │       │   │       │   ├── gpui v0.3.0 (*)
+      │       │   │       │   ├── gpui_platform_windows v0.3.0 (*)
+      │       │   │       │   ├── gpui_scheduler v0.3.0 (*)
+      │       │   │       │   └── num-bigint-dig v0.9.1
+      │       │   │       │       └── oo7 v0.7.3 (*)
+      │       │   │       └── rand_chacha v0.9.0
+      │       │   │           └── rand v0.9.5 (*)
+      │       │   ├── getrandom v0.4.4
+      │       │   │   ├── ahash v0.8.17
+      │       │   │   │   └── zed-xim v0.3.0
+      │       │   │   │       └── gpui_platform_linux v0.3.0 (*)
+      │       │   │   ├── ashpd v0.13.13 (*)
+      │       │   │   ├── ashpd v0.14.3 (*)
+      │       │   │   ├── const-random-macro v0.1.18
+      │       │   │   │   └── const-random v0.1.20
+      │       │   │   │       └── ahash v0.8.17 (*)
+      │       │   │   ├── oo7 v0.7.3 (*)
+      │       │   │   ├── sevenz-rust2 v0.28.0
+      │       │   │   │   └── lumen-archive v0.1.0-beta.2
+      │       │   │   │       ├── lumen v0.1.0-beta.2 (*)
+      │       │   │   │       └── lumen-ui v0.1.0-beta.2 (*)
+      │       │   │   ├── tempfile v3.27.0
+      │       │   │   │   ├── cbindgen v0.28.0
+      │       │   │   │   │   └── (build) gpui_platform_apple v0.3.0 (*)
+      │       │   │   │   ├── lumen-archive v0.1.0-beta.2 (*)
+      │       │   │   │   ├── (dev) lumen-platform v0.1.0-beta.2
+      │       │   │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │       │   │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │       │   │   │   ├── (dev) lumen-ui v0.1.0-beta.2 (*)
+      │       │   │   │   └── uds_windows v1.2.1
+      │       │   │   │       ├── zbus v5.19.0 (*)
+      │       │   │   │       └── zbus v6.6.0 (*)
+      │       │   │   ├── uuid v1.29.3
+      │       │   │   │   ├── accesskit v0.24.1
+      │       │   │   │   │   ├── accesskit_atspi_common v0.19.1 (*)
+      │       │   │   │   │   ├── accesskit_consumer v0.38.0
+      │       │   │   │   │   │   ├── accesskit_atspi_common v0.19.1 (*)
+      │       │   │   │   │   │   ├── accesskit_macos v0.26.3
+      │       │   │   │   │   │   │   └── gpui_platform_macos v0.3.0 (*)
+      │       │   │   │   │   │   └── accesskit_windows v0.34.0
+      │       │   │   │   │   │       └── gpui_platform_windows v0.3.0 (*)
+      │       │   │   │   │   ├── accesskit_macos v0.26.3 (*)
+      │       │   │   │   │   ├── accesskit_unix v0.22.1 (*)
+      │       │   │   │   │   ├── accesskit_windows v0.34.0 (*)
+      │       │   │   │   │   ├── gpui v0.3.0 (*)
+      │       │   │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │       │   │   │   ├── gpui v0.3.0 (*)
+      │       │   │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │       │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │       │   │   │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   │   │   ├── gpui_platform_windows v0.3.0 (*)
+      │       │   │   │   ├── mac-notification-sys v0.6.16
+      │       │   │   │   │   └── notify-rust v4.19.0 (*)
+      │       │   │   │   ├── zbus v5.19.0 (*)
+      │       │   │   │   └── zbus v6.6.0 (*)
+      │       │   │   └── zip v9.9.0
+      │       │   │       └── lumen-archive v0.1.0-beta.2 (*)
+      │       │   ├── glow v0.18.0
+      │       │   │   └── wgpu-hal v31.0.1 (*)
+      │       │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   ├── gpui_renderer_wgpu v0.3.0 (*)
+      │       │   ├── jiff v0.2.46
+      │       │   │   └── gpui v0.3.0 (*)
+      │       │   ├── sevenz-rust2 v0.28.0 (*)
+      │       │   ├── uuid v1.29.3 (*)
+      │       │   ├── wasm-bindgen-futures v0.4.80
+      │       │   │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   │   └── wgpu v31.0.1 (*)
+      │       │   ├── wasm_thread v0.3.3 (*)
+      │       │   ├── web-sys v0.3.107
+      │       │   │   ├── glow v0.18.0 (*)
+      │       │   │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   │   ├── gpui_renderer_wgpu v0.3.0 (*)
+      │       │   │   ├── wasm_thread v0.3.3 (*)
+      │       │   │   ├── wgpu v31.0.1 (*)
+      │       │   │   ├── wgpu-hal v31.0.1 (*)
+      │       │   │   └── wgpu-types v31.0.1 (*)
+      │       │   ├── web-time v1.1.0
+      │       │   │   ├── gpui_platform_web v0.3.0 (*)
+      │       │   │   └── gpui_scheduler v0.3.0 (*)
+      │       │   ├── wgpu v31.0.1 (*)
+      │       │   ├── wgpu-hal v31.0.1 (*)
+      │       │   └── wgpu-types v31.0.1 (*)
+      │       └── oo7 v0.7.3 (*)
+      ├── pin-project-internal v1.2.0
+      │   └── pin-project v1.2.0
+      │       └── gpui v0.3.0 (*)
+      ├── ref-cast-impl v1.0.27
+      │   └── ref-cast v1.0.27
+      │       └── schemars v1.2.3
+      │           ├── gpui v0.3.0 (*)
+      │           └── gpui_shared_string v0.3.0
+      │               └── gpui v0.3.0 (*)
+      ├── schemars_derive v1.2.3
+      │   └── schemars v1.2.3 (*)
+      ├── serde_derive v1.0.230
+      │   └── serde v1.0.230
+      │       ├── accesskit_atspi_common v0.19.1 (*)
+      │       ├── accesskit_unix v0.22.1 (*)
+      │       ├── ashpd v0.13.13 (*)
+      │       ├── ashpd v0.14.3 (*)
+      │       ├── atspi-common v0.13.0 (*)
+      │       ├── atspi-proxies v0.13.0 (*)
+      │       ├── cbindgen v0.28.0 (*)
+      │       ├── enumflags2 v0.7.12
+      │       │   ├── ashpd v0.13.13 (*)
+      │       │   ├── atspi-common v0.13.0 (*)
+      │       │   ├── zbus v5.19.0 (*)
+      │       │   └── zvariant v5.15.1
+      │       │       ├── accesskit_atspi_common v0.19.1 (*)
+      │       │       ├── atspi-common v0.13.0 (*)
+      │       │       ├── zbus v5.19.0 (*)
+      │       │       ├── zbus-lockstep v0.5.2
+      │       │       │   ├── atspi-common v0.13.0 (*)
+      │       │       │   └── zbus-lockstep-macros v0.5.2
+      │       │       │       └── atspi-common v0.13.0 (*)
+      │       │       ├── zbus-lockstep-macros v0.5.2 (*)
+      │       │       ├── zbus_macros v5.19.0
+      │       │       │   └── zbus v5.19.0 (*)
+      │       │       ├── zbus_names v4.3.5
+      │       │       │   ├── atspi-common v0.13.0 (*)
+      │       │       │   ├── zbus v5.19.0 (*)
+      │       │       │   ├── zbus_macros v5.19.0 (*)
+      │       │       │   └── zbus_xml v5.2.1
+      │       │       │       ├── zbus-lockstep v0.5.2 (*)
+      │       │       │       └── zbus-lockstep-macros v0.5.2 (*)
+      │       │       └── zbus_xml v5.2.1 (*)
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_http_client v0.3.0 (*)
+      │       ├── gpui_shared_string v0.3.0 (*)
+      │       ├── lumen-core v0.1.0-beta.2
+      │       │   ├── lumen v0.1.0-beta.2 (*)
+      │       │   ├── lumen-archive v0.1.0-beta.2 (*)
+      │       │   ├── lumen-platform v0.1.0-beta.2 (*)
+      │       │   └── lumen-ui v0.1.0-beta.2 (*)
+      │       ├── notify-rust v4.19.0 (*)
+      │       ├── num-bigint-dig v0.9.1 (*)
+      │       ├── oo7 v0.7.3 (*)
+      │       ├── schemars v1.2.3 (*)
+      │       ├── serde_spanned v0.6.9
+      │       │   ├── toml v0.8.23
+      │       │   │   └── cbindgen v0.28.0 (*)
+      │       │   └── toml_edit v0.22.27
+      │       │       └── toml v0.8.23 (*)
+      │       ├── serde_urlencoded v0.7.1
+      │       │   └── gpui_http_client v0.3.0 (*)
+      │       ├── toml v0.8.23 (*)
+      │       ├── toml_datetime v0.6.11
+      │       │   ├── toml v0.8.23 (*)
+      │       │   └── toml_edit v0.22.27 (*)
+      │       ├── toml_edit v0.22.27 (*)
+      │       ├── zbus v5.19.0 (*)
+      │       ├── zbus v6.6.0 (*)
+      │       ├── zbus_names v4.3.5 (*)
+      │       ├── zbus_utils v6.2.0
+      │       │   ├── zbus v6.6.0 (*)
+      │       │   ├── zbus_macros v6.6.0
+      │       │   │   └── zbus v6.6.0 (*)
+      │       │   ├── zgvariant v2.0.0
+      │       │   │   └── oo7 v0.7.3 (*)
+      │       │   └── zgvariant_derive v2.0.0
+      │       │       └── zgvariant v2.0.0 (*)
+      │       ├── zbus_xml v5.2.1 (*)
+      │       ├── zcheapstr v1.4.0
+      │       │   ├── zbus v6.6.0 (*)
+      │       │   ├── zgvariant v2.0.0 (*)
+      │       │   └── zvariant v5.15.1 (*)
+      │       ├── zgvariant v2.0.0 (*)
+      │       ├── zvariant v5.15.1 (*)
+      │       └── zvariant_utils v4.2.0
+      │           ├── zbus_macros v5.19.0 (*)
+      │           ├── zvariant v5.15.1 (*)
+      │           └── zvariant_derive v5.15.1
+      │               └── zvariant v5.15.1 (*)
+      ├── serde_derive_internals v0.30.0
+      │   └── schemars_derive v1.2.3 (*)
+      ├── serde_repr v0.1.21
+      │   ├── ashpd v0.13.13 (*)
+      │   ├── zbus v5.19.0 (*)
+      │   └── zbus v6.6.0 (*)
+      ├── synstructure v0.14.0
+      │   ├── yoke-derive v0.8.4
+      │   │   └── yoke v0.8.4
+      │   │       ├── icu_collections v2.4.0 (*)
+      │   │       ├── icu_provider v2.4.0 (*)
+      │   │       ├── read-fonts v0.47.0 (*)
+      │   │       ├── skrifa v0.50.0 (*)
+      │   │       ├── zerotrie v0.2.5 (*)
+      │   │       └── zerovec v0.11.9
+      │   │           ├── icu_collections v2.4.0 (*)
+      │   │           ├── icu_locale_core v2.4.0 (*)
+      │   │           ├── icu_locale_fallback v2.4.0 (*)
+      │   │           ├── icu_normalizer v2.4.0 (*)
+      │   │           ├── icu_properties v2.4.0 (*)
+      │   │           ├── icu_provider v2.4.0 (*)
+      │   │           ├── icu_segmenter v2.4.0 (*)
+      │   │           ├── potential_utf v0.1.6
+      │   │           │   ├── icu_collections v2.4.0 (*)
+      │   │           │   ├── icu_locale_fallback v2.4.0 (*)
+      │   │           │   └── icu_segmenter v2.4.0 (*)
+      │   │           └── tinystr v0.8.5 (*)
+      │   └── zerofrom-derive v0.1.8
+      │       └── zerofrom v0.1.8
+      │           ├── icu_collections v2.4.0 (*)
+      │           ├── icu_provider v2.4.0 (*)
+      │           ├── yoke v0.8.4 (*)
+      │           ├── zerotrie v0.2.5 (*)
+      │           └── zerovec v0.11.9 (*)
+      ├── thiserror-impl v2.0.21
+      │   └── thiserror v2.0.21
+      │       ├── gpu-allocator v0.28.0
+      │       │   └── wgpu-hal v31.0.1 (*)
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_platform_apple v0.3.0 (*)
+      │       ├── naga v31.0.1 (*)
+      │       ├── redox_users v0.5.3
+      │       │   └── dirs-sys v0.5.0
+      │       │       └── dirs v6.0.0
+      │       │           ├── lumen-platform v0.1.0-beta.2 (*)
+      │       │           └── zed-font-kit v0.3.0 (*)
+      │       ├── tauri-winrt-notification v0.8.1
+      │       │   └── notify-rust v4.19.0 (*)
+      │       ├── wgpu-core v31.0.1 (*)
+      │       └── wgpu-hal v31.0.1 (*)
+      ├── tracing-attributes v0.1.32
+      │   └── tracing v0.1.45
+      │       ├── calloop v0.14.5
+      │       │   └── gpui_platform_linux v0.3.0 (*)
+      │       ├── lumen v0.1.0-beta.2 (*)
+      │       ├── lumen-ui v0.1.0-beta.2 (*)
+      │       ├── tracing-subscriber v0.3.24
+      │       │   └── lumen v0.1.0-beta.2 (*)
+      │       ├── zbus v5.19.0 (*)
+      │       ├── zbus v6.6.0 (*)
+      │       └── zruntime v0.2.5
+      │           └── zbus v6.6.0 (*)
+      ├── wasm-bindgen-macro-support v0.2.130
+      │   └── wasm-bindgen-macro v0.2.130
+      │       └── wasm-bindgen v0.2.130
+      │           ├── console_error_panic_hook v0.1.7
+      │           │   ├── gpui_platform v0.3.0 (*)
+      │           │   └── gpui_platform_web v0.3.0 (*)
+      │           ├── getrandom v0.3.4 (*)
+      │           ├── getrandom v0.4.4 (*)
+      │           ├── glow v0.18.0 (*)
+      │           ├── gpui_platform_web v0.3.0 (*)
+      │           ├── jiff v0.2.46 (*)
+      │           ├── js-sys v0.3.107 (*)
+      │           ├── sevenz-rust2 v0.28.0 (*)
+      │           ├── uuid v1.29.3 (*)
+      │           ├── wasm-bindgen-futures v0.4.80 (*)
+      │           ├── wasm_thread v0.3.3 (*)
+      │           ├── web-sys v0.3.107 (*)
+      │           ├── web-time v1.1.0 (*)
+      │           ├── wgpu v31.0.1 (*)
+      │           └── wgpu-hal v31.0.1 (*)
+      ├── yoke-derive v0.8.4 (*)
+      ├── zbus_macros v5.19.0 (*)
+      ├── zbus_macros v6.6.0 (*)
+      ├── zbus_utils v6.2.0 (*)
+      ├── zerofrom-derive v0.1.8 (*)
+      ├── zerovec-derive v0.11.7
+      │   └── zerovec v0.11.9 (*)
+      ├── zgvariant_derive v2.0.0 (*)
+      ├── zvariant_derive v5.15.1 (*)
+      └── zvariant_utils v4.2.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'toml'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:446:1
+    [0m[36m│[0m  
+[0m[36m446[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mtoml 0.8.23 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m447[0m [0m[36m│[0m [0m[33m│[0m [0m[33mtoml 1.2.3+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m───────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m toml v0.8.23
+      └── cbindgen v0.28.0
+          └── (build) gpui_platform_apple v0.3.0
+              ├── gpui_platform_ios v0.3.0
+              │   └── gpui_platform v0.3.0
+              │       └── lumen v0.1.0-beta.2
+              └── gpui_platform_macos v0.3.0
+                  └── gpui_platform v0.3.0 (*)
+    [0m[36m├[0m toml v1.2.3+spec-1.1.0
+      └── embed-resource v3.0.12
+          └── (build) gpui v0.3.0
+              ├── gpui_platform v0.3.0
+              │   └── lumen v0.1.0-beta.2
+              ├── gpui_platform_apple v0.3.0
+              │   ├── gpui_platform_ios v0.3.0
+              │   │   └── gpui_platform v0.3.0 (*)
+              │   └── gpui_platform_macos v0.3.0
+              │       └── gpui_platform v0.3.0 (*)
+              ├── gpui_platform_ios v0.3.0 (*)
+              ├── gpui_platform_linux v0.3.0
+              │   └── gpui_platform v0.3.0 (*)
+              ├── gpui_platform_macos v0.3.0 (*)
+              ├── gpui_platform_web v0.3.0
+              │   └── gpui_platform v0.3.0 (*)
+              ├── gpui_platform_windows v0.3.0
+              │   └── gpui_platform v0.3.0 (*)
+              ├── gpui_renderer_d3d11 v0.3.0
+              │   └── gpui_platform_windows v0.3.0 (*)
+              ├── gpui_renderer_wgpu v0.3.0
+              │   ├── gpui_platform_linux v0.3.0 (*)
+              │   └── gpui_platform_web v0.3.0 (*)
+              ├── lumen v0.1.0-beta.2 (*)
+              └── lumen-ui v0.1.0-beta.2
+                  └── lumen v0.1.0-beta.2 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'toml_datetime'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:448:1
+    [0m[36m│[0m  
+[0m[36m448[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mtoml_datetime 0.6.11 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m449[0m [0m[36m│[0m [0m[33m│[0m [0m[33mtoml_datetime 1.1.3+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m────────────────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m toml_datetime v0.6.11
+      ├── toml v0.8.23
+      │   └── cbindgen v0.28.0
+      │       └── (build) gpui_platform_apple v0.3.0
+      │           ├── gpui_platform_ios v0.3.0
+      │           │   └── gpui_platform v0.3.0
+      │           │       └── lumen v0.1.0-beta.2
+      │           └── gpui_platform_macos v0.3.0
+      │               └── gpui_platform v0.3.0 (*)
+      └── toml_edit v0.22.27
+          └── toml v0.8.23 (*)
+    [0m[36m├[0m toml_datetime v1.1.3+spec-1.1.0
+      ├── toml v1.2.3+spec-1.1.0
+      │   └── embed-resource v3.0.12
+      │       └── (build) gpui v0.3.0
+      │           ├── gpui_platform v0.3.0
+      │           │   └── lumen v0.1.0-beta.2
+      │           ├── gpui_platform_apple v0.3.0
+      │           │   ├── gpui_platform_ios v0.3.0
+      │           │   │   └── gpui_platform v0.3.0 (*)
+      │           │   └── gpui_platform_macos v0.3.0
+      │           │       └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_ios v0.3.0 (*)
+      │           ├── gpui_platform_linux v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_macos v0.3.0 (*)
+      │           ├── gpui_platform_web v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_windows v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_renderer_d3d11 v0.3.0
+      │           │   └── gpui_platform_windows v0.3.0 (*)
+      │           ├── gpui_renderer_wgpu v0.3.0
+      │           │   ├── gpui_platform_linux v0.3.0 (*)
+      │           │   └── gpui_platform_web v0.3.0 (*)
+      │           ├── lumen v0.1.0-beta.2 (*)
+      │           └── lumen-ui v0.1.0-beta.2
+      │               └── lumen v0.1.0-beta.2 (*)
+      └── toml_edit v0.25.22+spec-1.1.0
+          └── proc-macro-crate v3.5.0
+              ├── zbus_macros v5.19.0
+              │   └── zbus v5.19.0
+              │       ├── accesskit_unix v0.22.1
+              │       │   └── gpui_platform_linux v0.3.0 (*)
+              │       ├── ashpd v0.13.13
+              │       │   └── gpui_platform_linux v0.3.0 (*)
+              │       ├── atspi-common v0.13.0
+              │       │   ├── accesskit_atspi_common v0.19.1
+              │       │   │   └── accesskit_unix v0.22.1 (*)
+              │       │   ├── atspi v0.29.0
+              │       │   │   └── accesskit_unix v0.22.1 (*)
+              │       │   └── atspi-proxies v0.13.0
+              │       │       └── atspi v0.29.0 (*)
+              │       └── atspi-proxies v0.13.0 (*)
+              └── zvariant_derive v5.15.1
+                  └── zvariant v5.15.1
+                      ├── accesskit_atspi_common v0.19.1 (*)
+                      ├── atspi-common v0.13.0 (*)
+                      ├── zbus v5.19.0 (*)
+                      ├── zbus-lockstep v0.5.2
+                      │   ├── atspi-common v0.13.0 (*)
+                      │   └── zbus-lockstep-macros v0.5.2
+                      │       └── atspi-common v0.13.0 (*)
+                      ├── zbus-lockstep-macros v0.5.2 (*)
+                      ├── zbus_macros v5.19.0 (*)
+                      ├── zbus_names v4.3.5
+                      │   ├── atspi-common v0.13.0 (*)
+                      │   ├── zbus v5.19.0 (*)
+                      │   ├── zbus_macros v5.19.0 (*)
+                      │   └── zbus_xml v5.2.1
+                      │       ├── zbus-lockstep v0.5.2 (*)
+                      │       └── zbus-lockstep-macros v0.5.2 (*)
+                      └── zbus_xml v5.2.1 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'toml_edit'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:450:1
+    [0m[36m│[0m  
+[0m[36m450[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mtoml_edit 0.22.27 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m451[0m [0m[36m│[0m [0m[33m│[0m [0m[33mtoml_edit 0.25.22+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m──────────────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m toml_edit v0.22.27
+      └── toml v0.8.23
+          └── cbindgen v0.28.0
+              └── (build) gpui_platform_apple v0.3.0
+                  ├── gpui_platform_ios v0.3.0
+                  │   └── gpui_platform v0.3.0
+                  │       └── lumen v0.1.0-beta.2
+                  └── gpui_platform_macos v0.3.0
+                      └── gpui_platform v0.3.0 (*)
+    [0m[36m├[0m toml_edit v0.25.22+spec-1.1.0
+      └── proc-macro-crate v3.5.0
+          ├── zbus_macros v5.19.0
+          │   └── zbus v5.19.0
+          │       ├── accesskit_unix v0.22.1
+          │       │   └── gpui_platform_linux v0.3.0
+          │       │       └── gpui_platform v0.3.0
+          │       │           └── lumen v0.1.0-beta.2
+          │       ├── ashpd v0.13.13
+          │       │   └── gpui_platform_linux v0.3.0 (*)
+          │       ├── atspi-common v0.13.0
+          │       │   ├── accesskit_atspi_common v0.19.1
+          │       │   │   └── accesskit_unix v0.22.1 (*)
+          │       │   ├── atspi v0.29.0
+          │       │   │   └── accesskit_unix v0.22.1 (*)
+          │       │   └── atspi-proxies v0.13.0
+          │       │       └── atspi v0.29.0 (*)
+          │       └── atspi-proxies v0.13.0 (*)
+          └── zvariant_derive v5.15.1
+              └── zvariant v5.15.1
+                  ├── accesskit_atspi_common v0.19.1 (*)
+                  ├── atspi-common v0.13.0 (*)
+                  ├── zbus v5.19.0 (*)
+                  ├── zbus-lockstep v0.5.2
+                  │   ├── atspi-common v0.13.0 (*)
+                  │   └── zbus-lockstep-macros v0.5.2
+                  │       └── atspi-common v0.13.0 (*)
+                  ├── zbus-lockstep-macros v0.5.2 (*)
+                  ├── zbus_macros v5.19.0 (*)
+                  ├── zbus_names v4.3.5
+                  │   ├── atspi-common v0.13.0 (*)
+                  │   ├── zbus v5.19.0 (*)
+                  │   ├── zbus_macros v5.19.0 (*)
+                  │   └── zbus_xml v5.2.1
+                  │       ├── zbus-lockstep v0.5.2 (*)
+                  │       └── zbus-lockstep-macros v0.5.2 (*)
+                  └── zbus_xml v5.2.1 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'windows-link'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:517:1
+    [0m[36m│[0m  
+[0m[36m517[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mwindows-link 0.2.1 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m518[0m [0m[36m│[0m [0m[33m│[0m [0m[33mwindows-link 0.101.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m──────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m windows-link v0.2.1
+      ├── backtrace v0.3.77
+      │   ├── gpui v0.3.0
+      │   │   ├── gpui_platform v0.3.0
+      │   │   │   └── lumen v0.1.0-beta.2
+      │   │   ├── gpui_platform_apple v0.3.0
+      │   │   │   ├── gpui_platform_ios v0.3.0
+      │   │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   │   └── gpui_platform_macos v0.3.0
+      │   │   │       └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_ios v0.3.0 (*)
+      │   │   ├── gpui_platform_linux v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_macos v0.3.0 (*)
+      │   │   ├── gpui_platform_web v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_platform_windows v0.3.0
+      │   │   │   └── gpui_platform v0.3.0 (*)
+      │   │   ├── gpui_renderer_d3d11 v0.3.0
+      │   │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   │   ├── gpui_renderer_wgpu v0.3.0
+      │   │   │   ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │   └── gpui_platform_web v0.3.0 (*)
+      │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   └── lumen-ui v0.1.0-beta.2
+      │   │       └── lumen v0.1.0-beta.2 (*)
+      │   └── gpui_scheduler v0.3.0
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_platform_macos v0.3.0 (*)
+      │       ├── gpui_platform_web v0.3.0 (*)
+      │       └── gpui_platform_windows v0.3.0 (*)
+      ├── gethostname v1.1.0
+      │   └── x11rb v0.13.2
+      │       ├── gpui_platform_linux v0.3.0 (*)
+      │       └── zed-xim v0.3.0
+      │           └── gpui_platform_linux v0.3.0 (*)
+      ├── jiff v0.2.46
+      │   └── gpui v0.3.0 (*)
+      ├── jiff v1.1.1
+      │   └── trash v5.4.2
+      │       └── lumen-platform v0.1.0-beta.2
+      │           ├── lumen v0.1.0-beta.2 (*)
+      │           └── lumen-ui v0.1.0-beta.2 (*)
+      ├── libloading v0.8.9
+      │   ├── ash v0.38.0+1.3.281
+      │   │   ├── gpu-allocator v0.28.0
+      │   │   │   └── wgpu-hal v31.0.1
+      │   │   │       ├── wgpu v31.0.1
+      │   │   │       │   └── gpui_renderer_wgpu v0.3.0 (*)
+      │   │   │       ├── wgpu-core v31.0.1
+      │   │   │       │   └── wgpu v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-apple v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-emscripten v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-linux-android-bsd v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       ├── wgpu-core-deps-wasm v31.0.1
+      │   │   │       │   └── wgpu-core v31.0.1 (*)
+      │   │   │       └── wgpu-core-deps-windows v31.0.1
+      │   │   │           └── wgpu-core v31.0.1 (*)
+      │   │   └── wgpu-hal v31.0.1 (*)
+      │   ├── dlib v0.5.3
+      │   │   ├── wayland-sys v0.31.11
+      │   │   │   └── wgpu-hal v31.0.1 (*)
+      │   │   └── yeslogic-fontconfig-sys v6.0.2
+      │   │       └── zed-font-kit v0.3.0
+      │   │           ├── gpui_platform_apple v0.3.0 (*)
+      │   │           └── gpui_renderer_wgpu v0.3.0 (*)
+      │   ├── khronos-egl v6.0.0
+      │   │   └── wgpu-hal v31.0.1 (*)
+      │   └── wgpu-hal v31.0.1 (*)
+      ├── parking_lot_core v0.9.12
+      │   └── parking_lot v0.12.5
+      │       ├── gpui v0.3.0 (*)
+      │       ├── gpui_http_client v0.3.0
+      │       │   ├── gpui v0.3.0 (*)
+      │       │   ├── gpui_platform_linux v0.3.0 (*)
+      │       │   └── gpui_platform_web v0.3.0 (*)
+      │       ├── gpui_platform_apple v0.3.0 (*)
+      │       ├── gpui_platform_ios v0.3.0 (*)
+      │       ├── gpui_platform_linux v0.3.0 (*)
+      │       ├── gpui_platform_macos v0.3.0 (*)
+      │       ├── gpui_platform_web v0.3.0 (*)
+      │       ├── gpui_platform_windows v0.3.0 (*)
+      │       ├── gpui_renderer_d3d11 v0.3.0 (*)
+      │       ├── gpui_renderer_wgpu v0.3.0 (*)
+      │       ├── gpui_scheduler v0.3.0 (*)
+      │       └── wgpu-sync v31.0.1
+      │           ├── wgpu v31.0.1 (*)
+      │           ├── wgpu-core v31.0.1 (*)
+      │           └── wgpu-hal v31.0.1 (*)
+      ├── windows-core v0.62.2
+      │   ├── accesskit_windows v0.34.0
+      │   │   └── gpui_platform_windows v0.3.0 (*)
+      │   ├── gpui_platform_windows v0.3.0 (*)
+      │   ├── wgpu-hal v31.0.1 (*)
+      │   ├── windows v0.62.2
+      │   │   ├── accesskit_windows v0.34.0 (*)
+      │   │   ├── gpu-allocator v0.28.0 (*)
+      │   │   ├── gpui v0.3.0 (*)
+      │   │   ├── gpui_platform_windows v0.3.0 (*)
+      │   │   ├── gpui_renderer_d3d11 v0.3.0 (*)
+      │   │   ├── tauri-winrt-notification v0.8.1
+      │   │   │   └── notify-rust v4.19.0
+      │   │   │       └── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── trash v5.4.2 (*)
+      │   │   └── wgpu-hal v31.0.1 (*)
+      │   ├── windows-collections v0.3.2
+      │   │   └── windows v0.62.2 (*)
+      │   ├── windows-future v0.3.2
+      │   │   └── windows v0.62.2 (*)
+      │   └── windows-numerics v0.3.1
+      │       ├── gpui_platform_windows v0.3.0 (*)
+      │       └── windows v0.62.2 (*)
+      ├── windows-future v0.3.2 (*)
+      ├── windows-numerics v0.3.1 (*)
+      ├── windows-registry v0.6.1
+      │   └── gpui_platform_windows v0.3.0 (*)
+      ├── windows-result v0.4.1
+      │   ├── wgpu-hal v31.0.1 (*)
+      │   ├── windows-core v0.62.2 (*)
+      │   └── windows-registry v0.6.1 (*)
+      ├── windows-strings v0.5.1
+      │   ├── windows-core v0.62.2 (*)
+      │   └── windows-registry v0.6.1 (*)
+      ├── windows-sys v0.61.2
+      │   ├── async-io v2.6.0
+      │   │   ├── async-net v2.0.0
+      │   │   │   └── smol v2.0.2
+      │   │   │       └── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── async-process v2.6.0
+      │   │   │   ├── smol v2.0.2 (*)
+      │   │   │   └── zbus v5.19.0
+      │   │   │       ├── accesskit_unix v0.22.1
+      │   │   │       │   └── gpui_platform_linux v0.3.0 (*)
+      │   │   │       ├── ashpd v0.13.13
+      │   │   │       │   └── gpui_platform_linux v0.3.0 (*)
+      │   │   │       ├── atspi-common v0.13.0
+      │   │   │       │   ├── accesskit_atspi_common v0.19.1
+      │   │   │       │   │   └── accesskit_unix v0.22.1 (*)
+      │   │   │       │   ├── atspi v0.29.0
+      │   │   │       │   │   └── accesskit_unix v0.22.1 (*)
+      │   │   │       │   └── atspi-proxies v0.13.0
+      │   │   │       │       └── atspi v0.29.0 (*)
+      │   │   │       └── atspi-proxies v0.13.0 (*)
+      │   │   ├── async-signal v0.2.15
+      │   │   │   └── async-process v2.6.0 (*)
+      │   │   ├── oo7 v0.7.3
+      │   │   │   └── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0 (*)
+      │   ├── errno v0.3.15
+      │   │   ├── rustix v1.1.6
+      │   │   │   ├── async-io v2.6.0 (*)
+      │   │   │   ├── async-process v2.6.0 (*)
+      │   │   │   ├── async-signal v0.2.15 (*)
+      │   │   │   ├── calloop v0.14.5
+      │   │   │   │   └── gpui_platform_linux v0.3.0 (*)
+      │   │   │   ├── gethostname v1.1.0 (*)
+      │   │   │   ├── polling v3.12.0
+      │   │   │   │   ├── async-io v2.6.0 (*)
+      │   │   │   │   └── calloop v0.14.5 (*)
+      │   │   │   ├── tempfile v3.27.0
+      │   │   │   │   ├── cbindgen v0.28.0
+      │   │   │   │   │   └── (build) gpui_platform_apple v0.3.0 (*)
+      │   │   │   │   ├── lumen-archive v0.1.0-beta.2
+      │   │   │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │   │   │   │   ├── (dev) lumen-platform v0.1.0-beta.2 (*)
+      │   │   │   │   ├── (dev) lumen-ui v0.1.0-beta.2 (*)
+      │   │   │   │   └── uds_windows v1.2.1
+      │   │   │   │       ├── zbus v5.19.0 (*)
+      │   │   │   │       └── zbus v6.6.0
+      │   │   │   │           ├── ashpd v0.14.3
+      │   │   │   │           │   └── oo7 v0.7.3 (*)
+      │   │   │   │           ├── notify-rust v4.19.0 (*)
+      │   │   │   │           └── oo7 v0.7.3 (*)
+      │   │   │   ├── x11rb v0.13.2 (*)
+      │   │   │   ├── xattr v1.7.0
+      │   │   │   │   └── tar v0.4.47
+      │   │   │   │       └── lumen-archive v0.1.0-beta.2 (*)
+      │   │   │   ├── zbus v5.19.0 (*)
+      │   │   │   └── zbus v6.6.0 (*)
+      │   │   └── signal-hook-registry v1.4.9
+      │   │       └── async-signal v0.2.15 (*)
+      │   ├── lumen v0.1.0-beta.2 (*)
+      │   ├── lumen-platform v0.1.0-beta.2 (*)
+      │   ├── nu-ansi-term v0.50.3
+      │   │   └── tracing-subscriber v0.3.24
+      │   │       └── lumen v0.1.0-beta.2 (*)
+      │   ├── rustix v1.1.6 (*)
+      │   ├── socket2 v0.6.7
+      │   │   └── zbus v6.6.0 (*)
+      │   ├── tempfile v3.27.0 (*)
+      │   ├── uds_windows v1.2.1 (*)
+      │   ├── winapi-util v0.1.11
+      │   │   ├── same-file v1.0.6
+      │   │   │   └── walkdir v2.5.1
+      │   │   │       ├── lumen-archive v0.1.0-beta.2 (*)
+      │   │   │       └── zed-font-kit v0.3.0 (*)
+      │   │   └── walkdir v2.5.1 (*)
+      │   ├── winreg v0.56.0
+      │   │   └── embed-resource v3.0.12
+      │   │       └── (build) gpui v0.3.0 (*)
+      │   ├── zbus v5.19.0 (*)
+      │   ├── zbus v6.6.0 (*)
+      │   ├── zip v9.9.0
+      │   │   └── lumen-archive v0.1.0-beta.2 (*)
+      │   ├── zocket v0.2.1
+      │   │   └── zruntime v0.2.5
+      │   │       └── zbus v6.6.0 (*)
+      │   └── zruntime v0.2.5 (*)
+      ├── windows-threading v0.2.1
+      │   └── windows-future v0.3.2 (*)
+      └── windows-version v0.1.7
+          └── tauri-winrt-notification v0.8.1 (*)
+    [0m[36m├[0m windows-link v0.101.0
+      └── windows-sys v0.101.0
+          ├── async-signal v0.2.15
+          │   └── async-process v2.6.0
+          │       ├── smol v2.0.2
+          │       │   └── gpui_platform_linux v0.3.0
+          │       │       └── gpui_platform v0.3.0
+          │       │           └── lumen v0.1.0-beta.2
+          │       └── zbus v5.19.0
+          │           ├── accesskit_unix v0.22.1
+          │           │   └── gpui_platform_linux v0.3.0 (*)
+          │           ├── ashpd v0.13.13
+          │           │   └── gpui_platform_linux v0.3.0 (*)
+          │           ├── atspi-common v0.13.0
+          │           │   ├── accesskit_atspi_common v0.19.1
+          │           │   │   └── accesskit_unix v0.22.1 (*)
+          │           │   ├── atspi v0.29.0
+          │           │   │   └── accesskit_unix v0.22.1 (*)
+          │           │   └── atspi-proxies v0.13.0
+          │           │       └── atspi v0.29.0 (*)
+          │           └── atspi-proxies v0.13.0 (*)
+          ├── dirs-sys v0.5.0
+          │   └── dirs v6.0.0
+          │       ├── lumen-platform v0.1.0-beta.2
+          │       │   ├── lumen v0.1.0-beta.2 (*)
+          │       │   └── lumen-ui v0.1.0-beta.2
+          │       │       └── lumen v0.1.0-beta.2 (*)
+          │       └── zed-font-kit v0.3.0
+          │           ├── gpui_platform_apple v0.3.0
+          │           │   ├── gpui_platform_ios v0.3.0
+          │           │   │   └── gpui_platform v0.3.0 (*)
+          │           │   └── gpui_platform_macos v0.3.0
+          │           │       └── gpui_platform v0.3.0 (*)
+          │           └── gpui_renderer_wgpu v0.3.0
+          │               ├── gpui_platform_linux v0.3.0 (*)
+          │               └── gpui_platform_web v0.3.0
+          │                   └── gpui_platform v0.3.0 (*)
+          └── polling v3.12.0
+              ├── async-io v2.6.0
+              │   ├── async-net v2.0.0
+              │   │   └── smol v2.0.2 (*)
+              │   ├── async-process v2.6.0 (*)
+              │   ├── async-signal v0.2.15 (*)
+              │   ├── oo7 v0.7.3
+              │   │   └── gpui_platform_linux v0.3.0 (*)
+              │   ├── smol v2.0.2 (*)
+              │   └── zbus v5.19.0 (*)
+              └── calloop v0.14.5
+                  └── gpui_platform_linux v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'windows-sys'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:523:1
+    [0m[36m│[0m  
+[0m[36m523[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mwindows-sys 0.61.2 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m524[0m [0m[36m│[0m [0m[33m│[0m [0m[33mwindows-sys 0.101.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m─────────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m windows-sys v0.61.2
+      ├── async-io v2.6.0
+      │   ├── async-net v2.0.0
+      │   │   └── smol v2.0.2
+      │   │       └── gpui_platform_linux v0.3.0
+      │   │           └── gpui_platform v0.3.0
+      │   │               └── lumen v0.1.0-beta.2
+      │   ├── async-process v2.6.0
+      │   │   ├── smol v2.0.2 (*)
+      │   │   └── zbus v5.19.0
+      │   │       ├── accesskit_unix v0.22.1
+      │   │       │   └── gpui_platform_linux v0.3.0 (*)
+      │   │       ├── ashpd v0.13.13
+      │   │       │   └── gpui_platform_linux v0.3.0 (*)
+      │   │       ├── atspi-common v0.13.0
+      │   │       │   ├── accesskit_atspi_common v0.19.1
+      │   │       │   │   └── accesskit_unix v0.22.1 (*)
+      │   │       │   ├── atspi v0.29.0
+      │   │       │   │   └── accesskit_unix v0.22.1 (*)
+      │   │       │   └── atspi-proxies v0.13.0
+      │   │       │       └── atspi v0.29.0 (*)
+      │   │       └── atspi-proxies v0.13.0 (*)
+      │   ├── async-signal v0.2.15
+      │   │   └── async-process v2.6.0 (*)
+      │   ├── oo7 v0.7.3
+      │   │   └── gpui_platform_linux v0.3.0 (*)
+      │   ├── smol v2.0.2 (*)
+      │   └── zbus v5.19.0 (*)
+      ├── errno v0.3.15
+      │   ├── rustix v1.1.6
+      │   │   ├── async-io v2.6.0 (*)
+      │   │   ├── async-process v2.6.0 (*)
+      │   │   ├── async-signal v0.2.15 (*)
+      │   │   ├── calloop v0.14.5
+      │   │   │   └── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── gethostname v1.1.0
+      │   │   │   └── x11rb v0.13.2
+      │   │   │       ├── gpui_platform_linux v0.3.0 (*)
+      │   │   │       └── zed-xim v0.3.0
+      │   │   │           └── gpui_platform_linux v0.3.0 (*)
+      │   │   ├── polling v3.12.0
+      │   │   │   ├── async-io v2.6.0 (*)
+      │   │   │   └── calloop v0.14.5 (*)
+      │   │   ├── tempfile v3.27.0
+      │   │   │   ├── cbindgen v0.28.0
+      │   │   │   │   └── (build) gpui_platform_apple v0.3.0
+      │   │   │   │       ├── gpui_platform_ios v0.3.0
+      │   │   │   │       │   └── gpui_platform v0.3.0 (*)
+      │   │   │   │       └── gpui_platform_macos v0.3.0
+      │   │   │   │           └── gpui_platform v0.3.0 (*)
+      │   │   │   ├── lumen-archive v0.1.0-beta.2
+      │   │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   │   └── lumen-ui v0.1.0-beta.2
+      │   │   │   │       └── lumen v0.1.0-beta.2 (*)
+      │   │   │   ├── (dev) lumen-platform v0.1.0-beta.2
+      │   │   │   │   ├── lumen v0.1.0-beta.2 (*)
+      │   │   │   │   └── lumen-ui v0.1.0-beta.2 (*)
+      │   │   │   ├── (dev) lumen-ui v0.1.0-beta.2 (*)
+      │   │   │   └── uds_windows v1.2.1
+      │   │   │       ├── zbus v5.19.0 (*)
+      │   │   │       └── zbus v6.6.0
+      │   │   │           ├── ashpd v0.14.3
+      │   │   │           │   └── oo7 v0.7.3 (*)
+      │   │   │           ├── notify-rust v4.19.0
+      │   │   │           │   └── gpui_platform_linux v0.3.0 (*)
+      │   │   │           └── oo7 v0.7.3 (*)
+      │   │   ├── x11rb v0.13.2 (*)
+      │   │   ├── xattr v1.7.0
+      │   │   │   └── tar v0.4.47
+      │   │   │       └── lumen-archive v0.1.0-beta.2 (*)
+      │   │   ├── zbus v5.19.0 (*)
+      │   │   └── zbus v6.6.0 (*)
+      │   └── signal-hook-registry v1.4.9
+      │       └── async-signal v0.2.15 (*)
+      ├── lumen v0.1.0-beta.2 (*)
+      ├── lumen-platform v0.1.0-beta.2 (*)
+      ├── nu-ansi-term v0.50.3
+      │   └── tracing-subscriber v0.3.24
+      │       └── lumen v0.1.0-beta.2 (*)
+      ├── rustix v1.1.6 (*)
+      ├── socket2 v0.6.7
+      │   └── zbus v6.6.0 (*)
+      ├── tempfile v3.27.0 (*)
+      ├── uds_windows v1.2.1 (*)
+      ├── winapi-util v0.1.11
+      │   ├── same-file v1.0.6
+      │   │   └── walkdir v2.5.1
+      │   │       ├── lumen-archive v0.1.0-beta.2 (*)
+      │   │       └── zed-font-kit v0.3.0
+      │   │           ├── gpui_platform_apple v0.3.0 (*)
+      │   │           └── gpui_renderer_wgpu v0.3.0
+      │   │               ├── gpui_platform_linux v0.3.0 (*)
+      │   │               └── gpui_platform_web v0.3.0
+      │   │                   └── gpui_platform v0.3.0 (*)
+      │   └── walkdir v2.5.1 (*)
+      ├── winreg v0.56.0
+      │   └── embed-resource v3.0.12
+      │       └── (build) gpui v0.3.0
+      │           ├── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_apple v0.3.0 (*)
+      │           ├── gpui_platform_ios v0.3.0 (*)
+      │           ├── gpui_platform_linux v0.3.0 (*)
+      │           ├── gpui_platform_macos v0.3.0 (*)
+      │           ├── gpui_platform_web v0.3.0 (*)
+      │           ├── gpui_platform_windows v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_renderer_d3d11 v0.3.0
+      │           │   └── gpui_platform_windows v0.3.0 (*)
+      │           ├── gpui_renderer_wgpu v0.3.0 (*)
+      │           ├── lumen v0.1.0-beta.2 (*)
+      │           └── lumen-ui v0.1.0-beta.2 (*)
+      ├── zbus v5.19.0 (*)
+      ├── zbus v6.6.0 (*)
+      ├── zip v9.9.0
+      │   └── lumen-archive v0.1.0-beta.2 (*)
+      ├── zocket v0.2.1
+      │   └── zruntime v0.2.5
+      │       └── zbus v6.6.0 (*)
+      └── zruntime v0.2.5 (*)
+    [0m[36m├[0m windows-sys v0.101.0
+      ├── async-signal v0.2.15
+      │   └── async-process v2.6.0
+      │       ├── smol v2.0.2
+      │       │   └── gpui_platform_linux v0.3.0
+      │       │       └── gpui_platform v0.3.0
+      │       │           └── lumen v0.1.0-beta.2
+      │       └── zbus v5.19.0
+      │           ├── accesskit_unix v0.22.1
+      │           │   └── gpui_platform_linux v0.3.0 (*)
+      │           ├── ashpd v0.13.13
+      │           │   └── gpui_platform_linux v0.3.0 (*)
+      │           ├── atspi-common v0.13.0
+      │           │   ├── accesskit_atspi_common v0.19.1
+      │           │   │   └── accesskit_unix v0.22.1 (*)
+      │           │   ├── atspi v0.29.0
+      │           │   │   └── accesskit_unix v0.22.1 (*)
+      │           │   └── atspi-proxies v0.13.0
+      │           │       └── atspi v0.29.0 (*)
+      │           └── atspi-proxies v0.13.0 (*)
+      ├── dirs-sys v0.5.0
+      │   └── dirs v6.0.0
+      │       ├── lumen-platform v0.1.0-beta.2
+      │       │   ├── lumen v0.1.0-beta.2 (*)
+      │       │   └── lumen-ui v0.1.0-beta.2
+      │       │       └── lumen v0.1.0-beta.2 (*)
+      │       └── zed-font-kit v0.3.0
+      │           ├── gpui_platform_apple v0.3.0
+      │           │   ├── gpui_platform_ios v0.3.0
+      │           │   │   └── gpui_platform v0.3.0 (*)
+      │           │   └── gpui_platform_macos v0.3.0
+      │           │       └── gpui_platform v0.3.0 (*)
+      │           └── gpui_renderer_wgpu v0.3.0
+      │               ├── gpui_platform_linux v0.3.0 (*)
+      │               └── gpui_platform_web v0.3.0
+      │                   └── gpui_platform v0.3.0 (*)
+      └── polling v3.12.0
+          ├── async-io v2.6.0
+          │   ├── async-net v2.0.0
+          │   │   └── smol v2.0.2 (*)
+          │   ├── async-process v2.6.0 (*)
+          │   ├── async-signal v0.2.15 (*)
+          │   ├── oo7 v0.7.3
+          │   │   └── gpui_platform_linux v0.3.0 (*)
+          │   ├── smol v2.0.2 (*)
+          │   └── zbus v5.19.0 (*)
+          └── calloop v0.14.5
+              └── gpui_platform_linux v0.3.0 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'winnow'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:527:1
+    [0m[36m│[0m  
+[0m[36m527[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mwinnow 0.7.15 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m528[0m [0m[36m│[0m [0m[33m│[0m [0m[33mwinnow 1.0.5 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m──────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m winnow v0.7.15
+      └── toml_edit v0.22.27
+          └── toml v0.8.23
+              └── cbindgen v0.28.0
+                  └── (build) gpui_platform_apple v0.3.0
+                      ├── gpui_platform_ios v0.3.0
+                      │   └── gpui_platform v0.3.0
+                      │       └── lumen v0.1.0-beta.2
+                      └── gpui_platform_macos v0.3.0
+                          └── gpui_platform v0.3.0 (*)
+    [0m[36m├[0m winnow v1.0.5
+      ├── toml v1.2.3+spec-1.1.0
+      │   └── embed-resource v3.0.12
+      │       └── (build) gpui v0.3.0
+      │           ├── gpui_platform v0.3.0
+      │           │   └── lumen v0.1.0-beta.2
+      │           ├── gpui_platform_apple v0.3.0
+      │           │   ├── gpui_platform_ios v0.3.0
+      │           │   │   └── gpui_platform v0.3.0 (*)
+      │           │   └── gpui_platform_macos v0.3.0
+      │           │       └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_ios v0.3.0 (*)
+      │           ├── gpui_platform_linux v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_macos v0.3.0 (*)
+      │           ├── gpui_platform_web v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_platform_windows v0.3.0
+      │           │   └── gpui_platform v0.3.0 (*)
+      │           ├── gpui_renderer_d3d11 v0.3.0
+      │           │   └── gpui_platform_windows v0.3.0 (*)
+      │           ├── gpui_renderer_wgpu v0.3.0
+      │           │   ├── gpui_platform_linux v0.3.0 (*)
+      │           │   └── gpui_platform_web v0.3.0 (*)
+      │           ├── lumen v0.1.0-beta.2 (*)
+      │           └── lumen-ui v0.1.0-beta.2
+      │               └── lumen v0.1.0-beta.2 (*)
+      ├── toml_edit v0.25.22+spec-1.1.0
+      │   └── proc-macro-crate v3.5.0
+      │       ├── zbus_macros v5.19.0
+      │       │   └── zbus v5.19.0
+      │       │       ├── accesskit_unix v0.22.1
+      │       │       │   └── gpui_platform_linux v0.3.0 (*)
+      │       │       ├── ashpd v0.13.13
+      │       │       │   └── gpui_platform_linux v0.3.0 (*)
+      │       │       ├── atspi-common v0.13.0
+      │       │       │   ├── accesskit_atspi_common v0.19.1
+      │       │       │   │   └── accesskit_unix v0.22.1 (*)
+      │       │       │   ├── atspi v0.29.0
+      │       │       │   │   └── accesskit_unix v0.22.1 (*)
+      │       │       │   └── atspi-proxies v0.13.0
+      │       │       │       └── atspi v0.29.0 (*)
+      │       │       └── atspi-proxies v0.13.0 (*)
+      │       └── zvariant_derive v5.15.1
+      │           └── zvariant v5.15.1
+      │               ├── accesskit_atspi_common v0.19.1 (*)
+      │               ├── atspi-common v0.13.0 (*)
+      │               ├── zbus v5.19.0 (*)
+      │               ├── zbus-lockstep v0.5.2
+      │               │   ├── atspi-common v0.13.0 (*)
+      │               │   └── zbus-lockstep-macros v0.5.2
+      │               │       └── atspi-common v0.13.0 (*)
+      │               ├── zbus-lockstep-macros v0.5.2 (*)
+      │               ├── zbus_macros v5.19.0 (*)
+      │               ├── zbus_names v4.3.5
+      │               │   ├── atspi-common v0.13.0 (*)
+      │               │   ├── zbus v5.19.0 (*)
+      │               │   ├── zbus_macros v5.19.0 (*)
+      │               │   └── zbus_xml v5.2.1
+      │               │       ├── zbus-lockstep v0.5.2 (*)
+      │               │       └── zbus-lockstep-macros v0.5.2 (*)
+      │               └── zbus_xml v5.2.1 (*)
+      ├── toml_parser v1.1.7+spec-1.1.0
+      │   ├── toml v1.2.3+spec-1.1.0 (*)
+      │   └── toml_edit v0.25.22+spec-1.1.0 (*)
+      ├── zbus v5.19.0 (*)
+      ├── zbus v6.6.0
+      │   ├── ashpd v0.14.3
+      │   │   └── oo7 v0.7.3
+      │   │       └── gpui_platform_linux v0.3.0 (*)
+      │   ├── notify-rust v4.19.0
+      │   │   └── gpui_platform_linux v0.3.0 (*)
+      │   └── oo7 v0.7.3 (*)
+      ├── zbus_names v4.3.5 (*)
+      ├── zbus_utils v6.2.0
+      │   ├── zbus v6.6.0 (*)
+      │   ├── zbus_macros v6.6.0
+      │   │   └── zbus v6.6.0 (*)
+      │   ├── zgvariant v2.0.0
+      │   │   └── oo7 v0.7.3 (*)
+      │   └── zgvariant_derive v2.0.0
+      │       └── zgvariant v2.0.0 (*)
+      ├── zbus_xml v5.2.1 (*)
+      ├── zgvariant v2.0.0 (*)
+      ├── zvariant v5.15.1 (*)
+      └── zvariant_utils v4.2.0
+          ├── zbus_macros v5.19.0 (*)
+          ├── zvariant v5.15.1 (*)
+          └── zvariant_derive v5.15.1 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'zbus'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:545:1
+    [0m[36m│[0m  
+[0m[36m545[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mzbus 5.19.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m546[0m [0m[36m│[0m [0m[33m│[0m [0m[33mzbus 6.6.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m zbus v5.19.0
+      ├── accesskit_unix v0.22.1
+      │   └── gpui_platform_linux v0.3.0
+      │       └── gpui_platform v0.3.0
+      │           └── lumen v0.1.0-beta.2
+      ├── ashpd v0.13.13
+      │   └── gpui_platform_linux v0.3.0 (*)
+      ├── atspi-common v0.13.0
+      │   ├── accesskit_atspi_common v0.19.1
+      │   │   └── accesskit_unix v0.22.1 (*)
+      │   ├── atspi v0.29.0
+      │   │   └── accesskit_unix v0.22.1 (*)
+      │   └── atspi-proxies v0.13.0
+      │       └── atspi v0.29.0 (*)
+      └── atspi-proxies v0.13.0 (*)
+    [0m[36m├[0m zbus v6.6.0
+      ├── ashpd v0.14.3
+      │   └── oo7 v0.7.3
+      │       └── gpui_platform_linux v0.3.0
+      │           └── gpui_platform v0.3.0
+      │               └── lumen v0.1.0-beta.2
+      ├── notify-rust v4.19.0
+      │   └── gpui_platform_linux v0.3.0 (*)
+      └── oo7 v0.7.3 (*)
+
+[0m[1m[38;5;11mwarning[duplicate][0m[1m: found 2 duplicate entries for crate 'zbus_macros'[0m
+    [0m[36m┌─[0m /workspace/Lumen-o8bcvmze/Cargo.lock:549:1
+    [0m[36m│[0m  
+[0m[36m549[0m [0m[36m│[0m [0m[33m╭[0m [0m[33mzbus_macros 5.19.0 registry+https://github.com/rust-lang/crates.io-index[0m
+[0m[36m550[0m [0m[36m│[0m [0m[33m│[0m [0m[33mzbus_macros 6.6.0 registry+https://github.com/rust-lang/crates.io-index[0m
+    [0m[36m│[0m [0m[33m╰[0m[0m[33m───────────────────────────────────────────────────────────────────────┘ lock entries[0m
+    [0m[36m│[0m  
+    [0m[36m├[0m zbus_macros v5.19.0
+      └── zbus v5.19.0
+          ├── accesskit_unix v0.22.1
+          │   └── gpui_platform_linux v0.3.0
+          │       └── gpui_platform v0.3.0
+          │           └── lumen v0.1.0-beta.2
+          ├── ashpd v0.13.13
+          │   └── gpui_platform_linux v0.3.0 (*)
+          ├── atspi-common v0.13.0
+          │   ├── accesskit_atspi_common v0.19.1
+          │   │   └── accesskit_unix v0.22.1 (*)
+          │   ├── atspi v0.29.0
+          │   │   └── accesskit_unix v0.22.1 (*)
+          │   └── atspi-proxies v0.13.0
+          │       └── atspi v0.29.0 (*)
+          └── atspi-proxies v0.13.0 (*)
+    [0m[36m├[0m zbus_macros v6.6.0
+      └── zbus v6.6.0
+          ├── ashpd v0.14.3
+          │   └── oo7 v0.7.3
+          │       └── gpui_platform_linux v0.3.0
+          │           └── gpui_platform v0.3.0
+          │               └── lumen v0.1.0-beta.2
+          ├── notify-rust v4.19.0
+          │   └── gpui_platform_linux v0.3.0 (*)
+          └── oo7 v0.7.3 (*)
+
+advisories [32mok[0m, bans [32mok[0m, licenses [32mok[0m, sources [32mok[0m
+deny_exit=0

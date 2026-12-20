@@ -1,0 +1,11 @@
+== Windows 目标编译检查（仅 lumen-platform，含 window.rs 的 Win32 unsafe）
+cargo check --locked -p lumen-platform --target x86_64-pc-windows-msvc
+结果：Finished dev profile（exit=0），SetWindowPos/GetAsyncKeyState/EnumWindows 等调用签名类型正确。
+
+== 整个 lumen 二进制的 Windows 检查：被环境阻断
+
+  thread 'main' (29692) panicked at /home/trae/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-0.3.0/build.rs:46:10:
+  called `Result::unwrap()` on an `Err` value: NotAttempted("llvm-rc")
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
+exit=101

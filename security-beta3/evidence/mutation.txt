@@ -1,0 +1,10 @@
+[1m[92m   Compiling[0m lumen-audit-beta3 v0.1.0 (/workspace/Lumen-o8bcvmze/security-beta3/harness)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 7.00s
+[1m[92m     Running[0m tests/mutate_extra.rs (/workspace/Lumen-o8bcvmze/target/debug/build/lumen-audit-beta3/abacd663668100ee/out/mutate_extra-abacd663668100ee)
+
+running 1 test
+mutation: 1500 个样本，panic=0
+test mutated_archives_never_panic ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+

@@ -1,0 +1,5 @@
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/build/lumen-ui/80a3194618d34090/out/lumen_ui-80a3194618d34090)
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+[1m[92m     Running[0m tests/qa_forms.rs (target/debug/build/lumen-ui/3689ec932425cbda/out/qa_forms-3689ec932425cbda)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

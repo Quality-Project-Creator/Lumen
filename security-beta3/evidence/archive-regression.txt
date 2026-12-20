@@ -1,0 +1,43 @@
+test t02_zip_symlink_entry_is_not_materialized ... ok
+test t01_zip_slip_variants_blocked ... ok
+test t04_tar_symlink_and_hardlink_blocked ... ok
+test t03_symlink_parent_followed_by_file_does_not_escape ... ok
+test t05_tar_absolute_path_blocked ... ok
+test t06_preexisting_target_symlink_is_not_followed ... ok
+test t07_preexisting_parent_symlink_cannot_escape ... ok
+[EVIDENCE] tar.xz bomb: compressed=9968 B, uncompressed=67 MiB, ratio=7048.0:1
+[EVIDENCE] tar.xz bomb rejected: elapsed=663.785568ms code=OpenTooComplex
+[EVIDENCE] materialized temp files in system temp: ["lumen-tarxz-r8kMmL"]
+test t09_tar_xz_materialization_is_bounded_and_uses_system_temp ... ok
+[EVIDENCE] depth=2048 name_len=4101 rejected=OpenTooComplex elapsed=404.723µs
+[EVIDENCE] depth=4096 name_len=8197 rejected=OpenTooComplex elapsed=578.468µs
+[EVIDENCE] depth=8192 name_len=16389 rejected=OpenTooComplex elapsed=873.572µs
+[EVIDENCE] depth=64 allowed, elapsed=507.124µs
+test t10_deep_path_is_rejected_in_constant_time ... ok
+[EVIDENCE] zip bomb rejected: compressed=305669 B, declared=314572800 B, ratio=1029.1:1, budget=209715200 B, elapsed=525.849µs, code=ExtractSizeLimit
+test t08_zip_bomb_is_rejected_by_total_and_ratio_limit ... ok
+test t12_7z_path_traversal_blocked ... ok
+[EVIDENCE] duplicate entries listed: [("a.txt", 1)]
+[EVIDENCE] read_entry(a.txt) -> "B"
+[EVIDENCE] duplicate extract: written=1, final="B"
+test t13_duplicate_entry_names_content_confusion ... ok
+[EVIDENCE] fuzz runs=597, panics=0
+test t14_malformed_archives_do_not_panic ... ok
+[EVIDENCE] diagnostic = EX-02 无法写入目标位置：无法写入目标文件夹“~/私人/照片集”
+[EVIDENCE] macos diagnostic = EX-02 无法写入目标位置：无法写入“~/Downloads/照片.zip”
+test t15_diagnostic_redacts_absolute_home_path ... ok
+test t16_create_zip_with_hostile_file_names_stays_safe ... ok
+[EVIDENCE] resolved destination="/tmp/.tmpEmOQiA/out", out="/tmp/.tmpEmOQiA/out"
+test t17_archive_named_dotdot_zip_stays_inside_selected_root ... ok
+[EVIDENCE] outside/deep created=false
+test t18_preexisting_parent_symlink_has_no_outside_dir_side_effect ... ok
+test t19_entry_and_total_size_limits_are_enforced ... ok
+test t20_cancellation_stops_and_cleans_staging ... ok
+test t21_replace_overwrites_atomically_and_keeps_directory ... ok
+[EVIDENCE] OpenOptions debug = OpenOptions { password: Some("***") }
+test t22_password_is_wiped_and_debug_is_redacted ... ok
+[EVIDENCE] removed stale artifacts = 2
+test t23_stale_artifacts_are_cleaned_after_24h ... ok
+[EVIDENCE] many entries: file=4900022 B, entries=50000, open=191.112407ms
+test t11_many_entries_open_is_unbounded ... ok
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.04s

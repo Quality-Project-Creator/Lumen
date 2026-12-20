@@ -1,0 +1,42 @@
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/build/lumen-archive/8aec68b5e86175c0/out/lumen_archive-8aec68b5e86175c0)
+test cleanup::tests::missing_directory_is_not_an_error ... ok
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+[1m[92m     Running[0m tests/qa_cancel_cleanup.rs (target/debug/build/lumen-archive/46c94b5803b6c664/out/qa_cancel_cleanup-46c94b5803b6c664)
+test unwritable_destination_reports_permission_error ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+[1m[92m     Running[0m tests/qa_create_rules.rs (target/debug/build/lumen-archive/13577486054c0099/out/qa_create_rules-13577486054c0099)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+[1m[92m     Running[0m tests/qa_error_codes.rs (target/debug/build/lumen-archive/03ab7a4a8d719a29/out/qa_error_codes-03ab7a4a8d719a29)
+test every_error_code_has_title_and_recovery ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[1m[92m     Running[0m tests/qa_formats_scale.rs (target/debug/build/lumen-archive/08ba4f5175864faa/out/qa_formats_scale-08ba4f5175864faa)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+[1m[92m     Running[0m tests/qa_overwrite_conflicts.rs (target/debug/build/lumen-archive/85930c61ce283dc6/out/qa_overwrite_conflicts-85930c61ce283dc6)
+test empty_archive_extracts_without_errors ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+[1m[92m     Running[0m tests/qa_password.rs (target/debug/build/lumen-archive/fdacba219771904f/out/qa_password-fdacba219771904f)
+test extracting_into_a_read_only_target_reports_a_clear_error ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+[1m[92m     Running[0m tests/qa_path_safety.rs (target/debug/build/lumen-archive/1c94377aed8b2391/out/qa_path_safety-1c94377aed8b2391)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+[1m[92m     Running[0m tests/qa_report_fixes.rs (target/debug/build/lumen-archive/b6f6a5784d0fe574/out/qa_report_fixes-b6f6a5784d0fe574)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+[1m[92m     Running[0m tests/qa_sevenz_password.rs (target/debug/build/lumen-archive/aa07b8a645219aa5/out/qa_sevenz_password-aa07b8a645219aa5)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+[1m[92m     Running[0m tests/roundtrip.rs (target/debug/build/lumen-archive/07124021e5b5e424/out/roundtrip-07124021e5b5e424)
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.07s
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/build/lumen-core/35a043294d79f681/out/lumen_core-35a043294d79f681)
+test error::tests::diag_redacts_detail_even_inside_quotes_and_spaces ... ok
+test error::tests::diag_redacts_posix_home ... ok
+test error::tests::error_codes_are_stable ... ok
+test error::tests::diag_redacts_root_and_macos_homes ... ok
+test error::tests::io_error_maps_storage_full ... ok
+test error::tests::new_error_codes_are_stable ... ok
+test error::tests::severity_matches_catalogue ... ok
+test naming::tests::validation_errors_use_create_code ... ok
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/build/lumen-platform/45f228ffa8c832a1/out/lumen_platform-45f228ffa8c832a1)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

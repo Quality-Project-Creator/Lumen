@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "lumen-audit-beta3"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+lumen-archive = { path = "../../crates/lumen-archive" }
+lumen-core = { path = "../../crates/lumen-core" }
+lumen-ui = { path = "../../crates/lumen-ui" }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1"
+tar = "0.4"
+lzma-rs = "0.3"
+sevenz-rust2 = "0.28"
+tempfile = "3"
+walkdir = "2"

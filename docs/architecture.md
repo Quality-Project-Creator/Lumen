@@ -530,9 +530,10 @@ bidi/控制字符显示转义（LS-14）、许可证与 SBOM 合规（LS-15）�
 
 | 项 | 结论 | 实现位置 |
 | --- | --- | --- |
-| 创建面板鼠标切换输入框 | 输入框在 `mouse_down` 即取焦点（`on_click` 要等 mouse up，易被拖动打断） | `root.rs::text_input` |
-| 面板内 Enter 提交 | Enter/Space 不再用 `KeyBinding`（绑定先于 `on_key_down` 分发，会把面板 Enter 与输入框空格吞掉），改由根视图 `on_root_key` 按状态分派 | `root.rs::{on_root_key,on_field_key}` |
+| 创建面板鼠标切换输入框 | 输入框在 `mouse_down` 即取焦点（`on_click` 要等 mouse up，易被拖动打断）；点击/拖拽按真实字形命中定位光标 | `input.rs::TextInput` |
+| 面板内 Enter 提交 | Enter/Space/Tab 不由输入组件消费，冒泡到根视图 `on_root_key` 按状态分派（提交 / 取消 / 切换字段） | `root.rs::on_root_key`、`input.rs` |
 | 关闭面板后快捷键失效 | 无面板时 render 把焦点收回根视图 | `root.rs::render` |
+| 文本输入（v0.1.0-beta.2 后重构） | 唯一输入实体 `input.rs::TextInput`：实现 GPUI `EntityInputHandler`，`StyledText` 画选区/组字下划线，`shape_line` 算光标与滚动，密码不可复制 | `input.rs`、`root.rs::text_input` |
 | 任务面板/Toast 遮挡确认按钮 | 面板或预览打开时不绘制 `deferred` 的任务面板与提示条 | `root.rs::render` |
 | 图片预览（BR-08） | 空格预览 PNG/JPEG/GIF/WebP/BMP/ICO/TIFF/SVG：读出条目字节交给 GPUI 图片管线，单张上限 32 MiB；HEIC/AVIF 等解码不了的格式给出「解压后打开」提示 | `state.rs::PreviewState::image_bytes`、`root.rs::{load_preview,preview_image_source}` |
 | 保存位置与「清理 macOS 辅助文件」 | `CreateForm::to_options` 显式透传全部表单字段 | `state.rs` |
