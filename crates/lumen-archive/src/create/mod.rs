@@ -18,7 +18,7 @@ mod sevenz;
 mod zip;
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use lumen_core::{
@@ -206,6 +206,8 @@ pub fn create_archive(
     cancel: &CancelToken,
 ) -> Result<CreateOutcome> {
     validate_options(options)?;
+    // 「压缩包覆盖自己的唯一来源」会产出空包并毁掉原文件（LS-12）。
+    reject_destination_is_source(&options.destination, &options.sources)?;
 
     let planned = plan_entries(
         &options.sources,
@@ -234,7 +236,9 @@ pub fn create_archive(
     let temp_path = temp.path().to_path_buf();
 
     let tracker = ProgressTracker::new(progress, planned.total_bytes, planned.entries.len() as u64);
-    let write_result = write_to_path(&temp_path, &planned, options, &tracker, cancel);
+    // 直接复用 `tempfile` 已创建的文件句柄：再按路径 `open` 一次会引入符号链接竞态
+    // （临时目录被别人换成链接后，会写到链接目标上）。
+    let write_result = write_to_path(temp.as_file(), &planned, options, &tracker, cancel);
     if let Err(error) = write_result {
         // 临时文件由 `tempfile` 的析构清理；这里显式删一次，失败原因更直观。
         drop(temp);
@@ -243,14 +247,9 @@ pub fn create_archive(
     }
 
     // 写完落盘：断电/崩溃时不会留下「长度对但内容没落盘」的成品。
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&temp_path)
-        .map_err(|err| LumenError::from_io(&err, "无法打开临时压缩包"))?;
-    file.sync_all()
+    temp.as_file()
+        .sync_all()
         .map_err(|err| LumenError::from_io(&err, "写入压缩包失败"))?;
-    drop(file);
 
     let encrypted = options.encryption.is_some();
     let verified = if options.verify_after_create {
@@ -263,7 +262,7 @@ pub fn create_archive(
             options
                 .encryption
                 .as_ref()
-                .map(|encryption| encryption.password().expose().to_string()),
+                .map(|encryption| SecretPassword::new(encryption.password().expose())),
         );
         match verify_archive(&temp_path, &verify_options, progress, cancel) {
             Ok(outcome) if outcome.failures.is_empty() => true,
@@ -378,21 +377,13 @@ pub fn validate_password(password: &SecretPassword) -> Result<()> {
     Ok(())
 }
 
-fn write_to_path(
-    path: &Path,
+fn write_to_path<W: Write + Seek>(
+    file: W,
     plan: &Plan,
     options: &CreateOptions,
     tracker: &ProgressTracker,
     cancel: &CancelToken,
 ) -> Result<()> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)
-        .map_err(|err| LumenError::from_io(&err, "无法写入临时压缩包"))?;
-
     match options.format {
         ArchiveFormat::Zip => zip::write_zip(
             file,
@@ -452,6 +443,37 @@ fn temp_archive_builder(format: ArchiveFormat) -> tempfile::Builder<'static, 'st
     builder
 }
 
+/// 拒绝「压缩包写到它自己的来源文件上」。
+///
+/// 规划阶段会跳过与目标相同的路径；如果目标是唯一来源，结果就是「空包覆盖原文件」。
+/// 这里在遍历之前按规范路径比较，避免任何覆盖策略下把来源毁掉（LS-12）。
+fn reject_destination_is_source(destination: &Path, sources: &[PathBuf]) -> Result<()> {
+    let target = canonical_or_absolute(destination);
+    if sources
+        .iter()
+        .any(|source| canonical_or_absolute(source) == target)
+    {
+        return Err(LumenError::new(
+            ErrorCode::CreateInvalidName,
+            "压缩包不能保存成它自己的来源文件，请换一个名称或位置。",
+        ));
+    }
+    Ok(())
+}
+
+/// 尽量取规范路径；路径不存在时退回「当前目录 + 相对路径」。
+fn canonical_or_absolute(path: &Path) -> PathBuf {
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return canonical;
+    }
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn resolve_destination(destination: &Path, overwrite: OverwritePolicy) -> Result<PathBuf> {
     if !destination.exists() {
         return Ok(destination.to_path_buf());
@@ -504,31 +526,42 @@ fn commit_archive(
     }
 }
 
-/// 预检可用空间（R6）：在目标目录里预置一段与输入等长的稀疏文件，失败即 `CP-03`。
+/// 预检可用空间（R6）：在目标目录里真正写入一段与输入等长的数据，失败即 `CP-03`。
 ///
 /// 只在输入较大（> 64 MiB）时执行：小包不值得我们多碰一次磁盘。
+/// - 探针用 `tempfile` 的唯一名字，绝不按固定路径删除文件（避免误删用户同名文件）；
+/// - 逐块写入真实字节而不是 `set_len`：稀疏文件不会占用块，`set_len` 给出的是假通过。
+///
 /// 预置失败但错误不是「空间不足」时忽略（权限等问题会在真正写入时给出更准确的错误）。
 fn ensure_free_space(parent: &Path, plan: &Plan) -> Result<()> {
     const PROBE_THRESHOLD: u64 = 64 * 1024 * 1024;
     const MARGIN: u64 = 8 * 1024 * 1024;
+    const CHUNK: usize = 1024 * 1024;
     if plan.total_bytes < PROBE_THRESHOLD {
         return Ok(());
     }
-    let probe = parent.join(format!(
-        "{}probe-{}",
-        crate::cleanup::CREATE_PREFIX,
-        std::process::id()
-    ));
+    let mut probe = match tempfile::Builder::new()
+        .prefix(crate::cleanup::PROBE_PREFIX)
+        .tempfile_in(parent)
+    {
+        Ok(probe) => probe,
+        // 建不了临时文件（只读目录等）：交给真正写入时报错。
+        Err(_) => return Ok(()),
+    };
+    let needed = plan.total_bytes.saturating_add(MARGIN);
+    let zeros = vec![0u8; CHUNK];
     let result = (|| -> std::io::Result<()> {
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&probe)?;
-        file.set_len(plan.total_bytes + MARGIN)?;
-        file.sync_all()?;
-        Ok(())
+        let file = probe.as_file_mut();
+        let mut written = 0u64;
+        while written < needed {
+            let chunk = (needed - written).min(CHUNK as u64) as usize;
+            file.write_all(&zeros[..chunk])?;
+            written += chunk as u64;
+        }
+        file.sync_all()
     })();
-    let _ = fs::remove_file(&probe);
+    // 探针由 `NamedTempFile` 析构删除，只删自己创建的那个文件。
+    drop(probe);
     match result {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::StorageFull => Err(LumenError::new(
@@ -727,6 +760,35 @@ mod tests {
         let error = create_archive(&options, &crate::NullProgress, &CancelToken::new())
             .expect_err("短密码");
         assert_eq!(error.code(), ErrorCode::CreateInvalidPassword);
+    }
+
+    #[test]
+    fn space_probe_never_deletes_user_files() {
+        // P2 回归：旧实现按固定路径 `remove_file` 探针，可能删掉用户自己创建的同名文件。
+        let temp = tempfile::tempdir().expect("tempdir");
+        let foreign = temp
+            .path()
+            .join(format!("{}user-file", crate::cleanup::PROBE_PREFIX));
+        std::fs::write(&foreign, b"keep me").expect("write");
+
+        let plan = Plan {
+            entries: Vec::new(),
+            total_bytes: 65 * 1024 * 1024,
+        };
+        ensure_free_space(temp.path(), &plan).expect("probe ok");
+
+        assert!(foreign.exists(), "不得删除用户的同名文件");
+        let residue: Vec<_> = std::fs::read_dir(temp.path())
+            .expect("read_dir")
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(crate::cleanup::PROBE_PREFIX)
+            })
+            .collect();
+        assert_eq!(residue.len(), 1, "探针必须自行清理：{residue:?}");
     }
 
     #[test]
