@@ -4,8 +4,8 @@
 //! - macOS：GPUI 打开 `app_owns_titlebar_drag` 后由平台自己处理；
 //! - Linux：`gpui_platform_linux` 实现了 `start_window_move` / `start_window_resize`；
 //! - Windows：上面两个方法都是空实现，标题栏画得出来却拖不动（真机报告 §2.1）。
-//!   这里用标准的 `WM_NCLBUTTONDOWN` + `HT*` 命中码把动作交回系统，
-//!   和原生标题栏的行为一致（包含贴边吸附与缩放限制）。
+//!   这里在后台线程按「初始矩形 + 鼠标位移」算目标矩形并 `SetWindowPos`，
+//!   不使用 `WM_NCLBUTTONDOWN`（那条路会进入系统模态循环并把消息重入 GPUI）。
 
 /// 缩放边（与界面层的 `ResizeEdge` 一一对应）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,9 +80,9 @@ mod imp {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-        IsZoomed, SetWindowPos, ShowWindowAsync, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-        SW_MAXIMIZE, SW_RESTORE,
+        EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+        IsWindow, IsWindowVisible, IsZoomed, SetWindowPos, ShowWindowAsync, SWP_NOACTIVATE,
+        SWP_NOOWNERZORDER, SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE,
     };
 
     pub const HTCAPTION: isize = 2;
@@ -101,6 +101,15 @@ mod imp {
 
     /// 是否已在拖动/缩放中。
     static DRAGGING: AtomicBool = AtomicBool::new(false);
+
+    /// 拖拽线程的复位守卫：即使线程 panic，`DRAGGING` 也会被放回 `false`（LS-B3-04）。
+    struct DragGuard;
+
+    impl Drop for DragGuard {
+        fn drop(&mut self) {
+            DRAGGING.store(false, Ordering::SeqCst);
+        }
+    }
 
     /// 拖动/缩放模式：以「初始矩形 + 鼠标位移」推算目标矩形。
     #[derive(Clone, Copy)]
@@ -188,8 +197,9 @@ mod imp {
         // `HWND` 是裸指针（不是 Send）：转成 usize 传进线程再还原。
         let raw = hwnd as usize;
         std::thread::spawn(move || {
+            // 守卫在线程内创建：任何退出路径（含 panic）都会复位 DRAGGING。
+            let _guard = DragGuard;
             run_drag(raw as HWND, mode);
-            DRAGGING.store(false, Ordering::SeqCst);
         });
         true
     }
@@ -212,6 +222,10 @@ mod imp {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             std::thread::sleep(Duration::from_millis(8));
+            // 窗口可能已被关闭：句柄值会被系统回收给别的窗口，必须每轮校验（LS-B3-04）。
+            if unsafe { IsWindow(hwnd) } == 0 {
+                break;
+            }
             // GetAsyncKeyState 读的是全局物理按键状态（本线程没有消息队列）。
             if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } >= 0 {
                 break;
@@ -286,11 +300,18 @@ mod imp {
         true
     }
 
-    /// 本进程的可见顶层窗口。
+    /// 本进程当前的窗口：优先 `GetForegroundWindow`（用户刚点过的那个）。
     ///
-    /// 优先 `GetForegroundWindow`（用户刚点过的那个），否则枚举本进程窗口——
-    /// 这样即使界面层拿不到原生句柄也能定位到自己。
+    /// 前台窗口必须先用 `IsWindow` + PID 校验，确实属于本进程才采用——
+    /// 否则拖拽/最大化会作用到别人的窗口上。取不到时再枚举本进程的可见顶层窗口，
+    /// 这样即使界面层拿不到原生句柄也能定位到自己（LS-B3-04）。
     fn active_window() -> Option<HWND> {
+        // SAFETY: GetForegroundWindow 只读全局前台句柄，不涉及内存所有权。
+        let foreground = unsafe { GetForegroundWindow() };
+        if !foreground.is_null() && belongs_to_process(foreground) {
+            return Some(foreground);
+        }
+
         let mut windows: Vec<HWND> = Vec::new();
         unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
             let list = unsafe { &mut *(data as *mut Vec<HWND>) };
@@ -308,5 +329,16 @@ mod imp {
             EnumWindows(Some(collect), data);
         }
         windows.into_iter().next()
+    }
+
+    /// 句柄是否仍然有效且属于本进程（裸句柄跨线程使用前必须校验）。
+    fn belongs_to_process(hwnd: HWND) -> bool {
+        // SAFETY: IsWindow 只读句柄状态；GetWindowThreadProcessId 只写我们提供的变量。
+        if unsafe { IsWindow(hwnd) } == 0 {
+            return false;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        pid == std::process::id()
     }
 }

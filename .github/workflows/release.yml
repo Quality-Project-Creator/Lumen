@@ -186,4 +186,4 @@ jobs:
             - **[P3] 解压面板**：切换「遇到同名文件」策略时说明行固定占位，仍有 1px 级重排；
               图标视图上万条目未做虚拟滚动（v0.1.1）。
 
-            详见 `CHANGELOG.md` 与 `docs/release-notes-v0.1.0-beta.2.md`。
+            详见 `CHANGELOG.md` 与 `docs/release-notes-v0.1.0-beta.3.md`。

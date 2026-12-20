@@ -47,6 +47,11 @@ WAIT_CREATE_SECONDS = 45.0
 WAIT_OPEN_SECONDS = 25.0
 WAIT_HOME_SECONDS = 12.0
 
+# 剪贴板回读的轮询预算：Ctrl+C 之后剪贴板是异步写入的（Windows 上尤其明显，
+# 发完立刻 Get-Clipboard 常读到旧内容），因此必须轮询到「不再是哨兵」为止。
+CLIPBOARD_POLL_INTERVAL = 0.05
+CLIPBOARD_POLL_TIMEOUT = 2.0
+
 POLICY_KEYS = {
     "ask": "alt+1",
     "replace": "alt+2",
@@ -61,6 +66,18 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def normalize_clipboard_output(text: str) -> str:
+    """把剪贴板命令的 stdout 规范成「应用真正放进去的文本」。
+
+    Windows 的 `Get-Clipboard` 即使只读单行文本，也会在 stdout 末尾补 `\\r\\n`；
+    直接拿它和 `"Xlumen"` 比较就会误判成「输入内容不对」。这里统一：
+    CRLF → LF，再去掉末尾换行（行尾空白不动）。
+    单行输入框本来就把换行折成空格，所以去掉尾部换行不会丢信息；
+    这条规则只作用于平台命令的**输出**，不改变应用里的实际内容。
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
 
 
 @dataclass
@@ -106,6 +123,9 @@ class Harness:
         # 应用日志当成状态探针：无头环境看不到界面文字，日志能给出「开始解压/失败原因」。
         self.log_path = drv.lumen_log_path()
         self.log_offset = 0
+        # 启动前的日志大小：探针会在用例前重置读取游标，这里单独留一份基线，
+        # 用来核对「本次启动」写下的一次性日志（例如输入组件注册）。
+        self.launch_log_offset = 0
         self._log_error: str | None = None
 
     # -- 生命周期 ---------------------------------------------------------
@@ -118,6 +138,7 @@ class Harness:
             # 应用侧在 GPUI 之前记录 WM_KEYDOWN/WM_CHAR，用来区分「没到窗口」与「GPUI 忽略」。
             env.setdefault("LUMEN_INPUT_TRACE", "1")
         self.log_offset = self._log_size()
+        self.launch_log_offset = self.log_offset
         self.process = subprocess.Popen(
             [str(self.exe)],
             env=env,
@@ -172,6 +193,23 @@ class Harness:
 
     def reset_log_cursor(self) -> None:
         self.log_offset = self._log_size()
+
+    def read_log_since_launch(self) -> str:
+        """本次启动以来的完整日志（不受探针的游标重置影响）。"""
+        try:
+            size = self.log_path.stat().st_size
+        except OSError:
+            return ""
+        offset = self.launch_log_offset
+        if size < offset:
+            # 日志被重建/截断：从头上读。
+            offset = 0
+        try:
+            with self.log_path.open("rb") as handle:
+                handle.seek(offset)
+                return handle.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
         self._log_error = None
 
     def log_problem(self, kinds: tuple[str, ...] = ("解压失败", "创建压缩包失败", "打开压缩包失败")) -> str | None:
@@ -355,8 +393,10 @@ class Harness:
         """读系统剪贴板（该平台没有可用工具时返回 None）。"""
         try:
             if drv.IS_WINDOWS:
+                # `-Raw` 按原样返回整段文本（不带数组分行的额外换行）；
+                # 它仍会在末尾补 CRLF，交给 `normalize_clipboard_output` 统一处理。
                 result = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
+                    ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
                     capture_output=True,
                     text=True,
                     timeout=20,
@@ -385,6 +425,10 @@ class Harness:
                     )
             if result.returncode != 0:
                 return None
+            # Windows 的 `Get-Clipboard` 会在末尾补 CRLF：统一规范化，
+            # 让 `read_field_text()` 可以对单行内容做严格相等比较。
+            if drv.IS_WINDOWS:
+                return normalize_clipboard_output(result.stdout)
             return result.stdout
         except Exception:  # noqa: BLE001 - 读不到就当作「不支持自检」
             return None
@@ -423,25 +467,77 @@ class Harness:
         except Exception:  # noqa: BLE001
             return False
 
-    def read_field_text(self) -> str | None:
-        """全选 + 复制当前输入框，返回读到的文本（做输入自检用）。"""
+    def read_field_text(
+        self,
+        timeout: float = CLIPBOARD_POLL_TIMEOUT,
+        allow_unchanged: bool = False,
+    ) -> str | None:
+        """全选 + 复制当前输入框，轮询等剪贴板变化后返回文本（输入自检用）。
+
+        为什么不能「发完 Ctrl+C 睡 0.15s 再读」：剪贴板是**异步**写入的，Windows 上
+        刚发出的复制往往在 0.15s 后还没落到剪贴板，读回的还是哨兵，于是被误判成
+        「没有复制」——第五轮 `input_component` 的 `Xlumen` 就是这样挂的（实际输入正常）。
+
+        现在的做法：写哨兵 → 发送复制 → 每 `CLIPBOARD_POLL_INTERVAL` 读一次，
+        直到剪贴板不再是哨兵；最多等 `timeout`。
+        - 超时且 `allow_unchanged=True`：按「拒绝复制」处理，返回空串
+          （密码框按设计不写剪贴板、空字段没有可复制内容，都属这一类）；
+        - 超时且 `allow_unchanged=False`：说明复制真的没发生，直接失败，
+          报出已等待时长与最后读到的内容，便于判断是剪贴板慢还是应用没复制。
+        - 平台没有剪贴板工具时返回 `None`（调用方跳过自检）。
+        """
         modifier = "cmd" if drv.IS_MACOS else "ctrl"
         sentinel = f"LUMEN-E2E-CLIP-{time.time_ns()}"
-        for _ in range(2):
-            # 先写哨兵：如果应用没有真的复制（例如密码框禁止复制），
-            # 读回来还是哨兵值，就不会把上一次的剪贴板内容当成输入结果。
-            if not self.set_clipboard(sentinel):
-                return None
-            self.key(f"{modifier}+a")
-            self.key(f"{modifier}+c")
-            self.sleep(0.15)
+        if not self.set_clipboard(sentinel):
+            return None
+        self.key(f"{modifier}+a")
+        self.key(f"{modifier}+c")
+        return self._wait_clipboard_change(sentinel, timeout, allow_unchanged)
+
+    def read_clipboard_after(
+        self,
+        hotkey: str,
+        timeout: float = CLIPBOARD_POLL_TIMEOUT,
+        allow_unchanged: bool = False,
+    ) -> str | None:
+        """先写哨兵，再发一个「把选区放进剪贴板」的快捷键，轮询到剪贴板变化。
+
+        `Ctrl+C` / `Ctrl+X` 之后立刻读剪贴板同样会读到哨兵（异步写入），
+        所以这两个断言也走同一套轮询，不再固定 sleep。
+        """
+        sentinel = f"LUMEN-E2E-CLIP-{time.time_ns()}"
+        if not self.set_clipboard(sentinel):
+            return None
+        self.key(hotkey)
+        return self._wait_clipboard_change(sentinel, timeout, allow_unchanged)
+
+    def _wait_clipboard_change(
+        self,
+        sentinel: str,
+        timeout: float,
+        allow_unchanged: bool,
+    ) -> str | None:
+        """轮询剪贴板，直到它不再是哨兵（判据见 `read_field_text` 的说明）。"""
+        started = time.time()
+        last = sentinel
+        while time.time() - started < timeout:
+            time.sleep(CLIPBOARD_POLL_INTERVAL)
             text = self.clipboard_text()
             if text is None:
                 return None
-            if text == sentinel:
-                return ""
-            return text
-        return None
+            last = text
+            # 有的平台（Windows `Get-Clipboard`）会在结果末尾补换行：
+            # 只对「是否仍是哨兵」做去空白比较，返回给调用方的仍是原文。
+            if text.strip() != sentinel:
+                return text
+        elapsed = time.time() - started
+        if allow_unchanged:
+            self.log(f"复制未改变剪贴板（等待 {elapsed:.2f}s，按「拒绝复制」处理）")
+            return ""
+        raise AssertionError(
+            f"复制没有生效：等待 {elapsed:.2f}s 剪贴板仍为哨兵"
+            f"（最后读到 {last!r}，可能是应用没有复制或平台剪贴板未就绪）"
+        )
 
     def type_checked(self, text: str, description: str, secret: bool = False) -> None:
         """输入文本并立刻核对，错了当场失败（不等 25s 超时）。"""
@@ -573,9 +669,17 @@ class Harness:
         self.key("enter")
         if password is not None:
             # 头部加密：密码面板打开即聚焦输入框，直接输入并回车。
+            # 密码校验必须走后台打开链路（LS-B3-01），应用会记「开始用密码打开压缩包」。
+            seen_password_open = self.log_count("开始用密码打开压缩包")
             self.sleep(0.8)
             self.type_checked(password, "打开密码", secret=True)
             self.key("enter")
+            self.wait_log(
+                "开始用密码打开压缩包",
+                seen_password_open,
+                6.0,
+                "确认密码后没有走后台打开链路（缺少「开始用密码打开压缩包」日志）",
+            )
         if expect_failure:
             # 错误面板出现即可（失败用例不断言标题）。
             self.sleep(0.8)
@@ -769,6 +873,84 @@ def window_controls(h: Harness) -> str:
     assert resized.width >= before.width, "拖动右边缘没有改变宽度"
     h.screenshot("after-window-controls")
     return f"{checks} 项窗口行为通过（{window.width}x{window.height}）"
+
+
+@case(
+    "input_component",
+    "输入组件：选区/Ctrl+A/C/V/X、Home/End、多字节输入与密码不可复制",
+    ["ui", "input"],
+)
+def input_component(h: Harness) -> str:
+    # 新输入组件在启动时就为 8 个字段建好了实体（旧的自绘光标/命中代码已删除）。
+    registered = h.read_log_since_launch().count("输入组件就绪")
+    assert registered >= 8, f"输入组件只注册了 {registered} 个字段（应为 8）"
+
+    seen = h.log_count("快捷键命中")
+    h.key("ctrl+n")
+    h.wait_log("快捷键命中", seen, 6.0, "Ctrl+N 没有命中新建面板")
+    h.sleep(0.5)
+    h.ensure_focus("输入组件")
+    h.key("ctrl+a")
+    h.type_checked("lumen", "初始输入")
+
+    # Home 之后输入应插到开头，End 之后应追加到末尾：验证光标定位而不是只会追加。
+    h.key("home")
+    h.input.type_text("X")
+    assert h.read_field_text() == "Xlumen", "Home 后输入没有插到开头"
+    h.key("end")
+    h.input.type_text("Y")
+    assert h.read_field_text() == "XlumenY", "End 后输入没有追加到末尾"
+
+    # 末尾收拢光标后 Shift+Home 选中整段 → 复制。
+    h.key("end")
+    h.key("shift+home")
+    copied = h.read_clipboard_after("ctrl+c")
+    assert copied == "XlumenY", f"Ctrl+C 没有复制选区（剪贴板 {copied!r}）"
+
+    # 粘贴应替换当前选区，内容保持不变即为正确。
+    h.key("ctrl+v")
+    pasted = h.read_field_text()
+    assert pasted == "XlumenY", f"Ctrl+V 没有替换选区（读回 {pasted!r}）"
+
+    # 全选后剪切：字段清空，剪贴板保留原文。
+    h.key("ctrl+a")
+    cut_clip = h.read_clipboard_after("ctrl+x")
+    assert cut_clip == "XlumenY", f"Ctrl+X 没有把内容放进剪贴板（剪贴板 {cut_clip!r}）"
+    # 空字段没有可复制内容，应用按设计不写剪贴板：允许剪贴板保持不变。
+    cut_left = h.read_field_text(allow_unchanged=True)
+    assert cut_left == "", f"Ctrl+X 没有剪切掉全部内容（读回 {cut_left!r}）"
+
+    # 粘回来再贴入中文/emoji：多字节字符走同一条粘贴路径（含 UTF-16 索引换算）。
+    # 上一步 `read_field_text()` 会把哨兵写进剪贴板，这里必须显式恢复待粘贴内容。
+    assert h.set_clipboard("XlumenY"), "写系统剪贴板失败"
+    h.key("ctrl+v")
+    assert h.set_clipboard("报告📦"), "写系统剪贴板失败"
+    h.key("ctrl+v")
+    multibyte = h.read_field_text()
+    assert multibyte == "XlumenY报告📦", f"多字节字符插入错位（读回 {multibyte!r}）"
+    h.screenshot("input-component")
+
+    # 密码字段：只显示圆点、复制被拒绝（剪贴板保持哨兵），日志里不能出现明文。
+    encrypted = h.data / "archives" / "encrypted.zip"
+    if not encrypted.exists():
+        h.log("SKIP 密码段：缺少 encrypted.zip")
+        return "输入/选区/剪贴板通过（密码段跳过）"
+    h.key("escape")
+    h.sleep(0.3)
+    h.open_archive(encrypted)
+    h.key("enter")
+    h.sleep(0.8)
+    h.key("tab")
+    h.type_checked("secret123", "解压密码", secret=True)
+    # 密码框按设计禁止复制：允许剪贴板一直保持哨兵（超时按「拒绝复制」处理）。
+    leaked = h.read_field_text(allow_unchanged=True)
+    assert leaked == "", f"密码框把明文复制到了剪贴板（读回 {leaked!r}）"
+    assert "secret123" not in h.read_log_tail(), "密码明文出现在应用日志里"
+    h.screenshot("password-masked")
+    h.key("escape")
+    h.key("ctrl+w")
+    h.wait_title_home()
+    return "选区/复制/粘贴/剪切/Home/End/多字节输入与密码不可复制均通过"
 
 
 @case("extract_zip", "打开 ZIP、浏览、全量解压并逐条目校验", ["open", "extract"])
@@ -1337,14 +1519,49 @@ def copy_logs(artifacts: Path) -> None:
             shutil.copy2(path, target / path.name)
 
 
+def self_test() -> int:
+    """驱动自测：只跑纯函数，不启动应用、不依赖图形栈（CI 在 E2E 之前先跑这一条）。"""
+    cases = [
+        # Windows `Get-Clipboard` 的典型输出：末尾带 CRLF。
+        ("Xlumen\r\n", "Xlumen"),
+        ("Xlumen\n", "Xlumen"),
+        ("Xlumen", "Xlumen"),
+        ("报告📦\r\n", "报告📦"),
+        # 多行内容保留内部换行，只去掉末尾那一层。
+        ("a\r\nb\r\n", "a\nb"),
+        ("", ""),
+    ]
+    failed = 0
+    for raw, expected in cases:
+        actual = normalize_clipboard_output(raw)
+        ok = actual == expected
+        failed += 0 if ok else 1
+        print(
+            f"[{'PASS' if ok else 'FAIL'}] 剪贴板规范化 {raw!r} → {actual!r}（期望 {expected!r}）",
+            flush=True,
+        )
+    print(f"驱动自测：{len(cases) - failed}/{len(cases)} 通过", flush=True)
+    return 1 if failed else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--exe", required=True, help="release 构建出的 Lumen 可执行文件")
+    parser.add_argument("--exe", default=None, help="release 构建出的 Lumen 可执行文件")
     parser.add_argument("--artifacts", default="artifacts/e2e")
     parser.add_argument("--data", default=None, help="样本目录（默认 artifacts/data）")
     parser.add_argument("--no-video", action="store_true")
     parser.add_argument("--only", default=None, help="只跑匹配的用例（逗号分隔）")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="只跑驱动自带的自测（剪贴板行尾规范化等），不启动应用",
+    )
     args = parser.parse_args()
+
+    if args.self_test:
+        return self_test()
+    if not args.exe:
+        parser.error("--exe 是必填项（除非只跑 --self-test）")
 
     artifacts = Path(args.artifacts).resolve()
     artifacts.mkdir(parents=True, exist_ok=True)

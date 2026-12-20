@@ -81,6 +81,14 @@ jobs:
       - name: Build release
         run: cargo build --workspace --release --locked
 
+      # 驱动自测（纯函数，不启动应用）：剪贴板行尾规范化这类东西要能在
+      # 打开 GUI 之前就失败，免得又变成「输入正确但断言读错」。
+      - name: Driver self-test (clipboard normalization)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=python; else PY=python3; fi
+          $PY tests/e2e/run_e2e.py --self-test
+
       - name: Probe macOS TCC permissions
         if: runner.os == 'macOS'
         env:

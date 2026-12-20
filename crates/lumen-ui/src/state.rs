@@ -14,7 +14,6 @@ use std::time::Instant;
 
 use lumen_archive::{
     Archive, CancelToken, CreateOutcome, CreateZipOptions, ExtractOptions, ExtractOutcome,
-    OpenOptions,
 };
 use lumen_core::{
     archive_stem, breadcrumb, direct_children, ensure_zip_extension, folder_stats,
@@ -705,26 +704,6 @@ impl Field {
     }
 }
 
-/// 文本编辑状态：光标 + 全选标记（报告 §5.6）。
-///
-/// 只记录「当前聚焦的字段」，光标按 UTF-8 字符计数；输入、删除、方向键、
-/// Ctrl+A / Ctrl+V 都走这里，避免每按一个键就重建整份表单。
-#[derive(Debug, Clone, Default)]
-pub struct EditState {
-    pub field: Option<Field>,
-    pub cursor: usize,
-    /// 最近一次 Ctrl+A：下一次输入/删除会先清空整个字段。
-    pub select_all: bool,
-}
-
-impl EditState {
-    fn reset(&mut self) {
-        self.field = None;
-        self.cursor = 0;
-        self.select_all = false;
-    }
-}
-
 /// 预览覆盖层（规格 6.10）。
 #[derive(Debug, Clone)]
 pub struct PreviewState {
@@ -798,8 +777,6 @@ pub struct AppState {
     pub preview: Option<PreviewState>,
     /// 预览加密条目时用户输入的密码（销毁时清零，LS-09）。
     pub preview_password: String,
-    /// 当前聚焦的输入框与光标（报告 §5.6）。
-    pub edit: EditState,
     /// 上次使用的解压目标（规格 6.7：目标位置记忆）。
     pub last_extract_dir: Option<PathBuf>,
     /// 上次使用的创建位置（规格 6.6：「存储位置」记住上次）。
@@ -826,7 +803,6 @@ impl Default for AppState {
             error: None,
             preview: None,
             preview_password: String::new(),
-            edit: EditState::default(),
             last_extract_dir: None,
             last_create_dir: None,
         }
@@ -903,13 +879,15 @@ impl AppState {
         }
     }
 
-    /// 用密码重新打开（密码面板确认后调用）。
-    pub fn open_with_password(&mut self, path: PathBuf, password: String) -> bool {
-        // 直接把密码所有权交给 Archive，避免多一份明文副本（LS-09）。
-        let options = OpenOptions::with_password(password);
-        match Archive::open_with(&path, options) {
+    /// 用密码重新打开的结果收尾（密码面板确认后调用）。
+    ///
+    /// 解析本身在后台线程完成（LS-B3-01），这里只做状态切换：
+    /// 成功即替换压缩包并关闭面板；失败则计数 + 提示，面板保持打开。
+    pub fn apply_password_result(&mut self, result: Result<Archive>) -> bool {
+        match result {
             Ok(archive) => {
                 self.set_archive(archive);
+                self.notice = None;
                 self.sheet = None;
                 true
             }
@@ -917,7 +895,8 @@ impl AppState {
                 if let Some(Sheet::Password(form)) = self.sheet.as_mut() {
                     form.attempts = form.attempts.saturating_add(1);
                     form.error = Some(error.detail().to_string());
-                    form.input.clear();
+                    // 上一次的输入已经交出，这里确认缓冲区为空（LS-09）。
+                    lumen_core::wipe_secret(&mut form.input);
                 }
                 error.code() == ErrorCode::OpenPasswordRequired
             }
@@ -937,7 +916,6 @@ impl AppState {
         self.error = None;
         self.sheet = None;
         self.preview = None;
-        self.edit.reset();
         self.last_extract_dir = self
             .archive
             .as_ref()
@@ -964,7 +942,6 @@ impl AppState {
         self.error = None;
         self.sheet = None;
         self.preview = None;
-        self.edit.reset();
         self.last_extract_dir = self
             .archive
             .as_ref()
@@ -1037,7 +1014,6 @@ impl AppState {
         self.selection.clear();
         self.anchor = None;
         self.preview = None;
-        self.edit.reset();
         self.preview_password.clear();
     }
 
@@ -1550,26 +1526,16 @@ impl AppState {
         }
     }
 
-    pub fn edit_insert(&mut self, field: Field, text: &str) {
+    /// 输入组件回写：把某个字段的最终文本写进表单。
+    ///
+    /// 编辑逻辑（光标、选区、IME）全部在 `crate::input` 里，这里只负责落盘到表单。
+    pub fn set_field_text(&mut self, field: Field, text: &str) {
         if let Some(value) = self.field_mut(field) {
-            value.push_str(text);
+            if value != text {
+                value.clear();
+                value.push_str(text);
+            }
         }
-    }
-
-    pub fn edit_backspace(&mut self, field: Field) {
-        if let Some(value) = self.field_mut(field) {
-            value.pop();
-        }
-    }
-
-    /// 聚焦一个输入框：把光标放到末尾（密码框不回显，只看圆点数量）。
-    pub fn focus_field(&mut self, field: Field) {
-        self.edit.field = Some(field);
-        self.edit.select_all = false;
-        self.edit.cursor = self
-            .field_text(field)
-            .map(|text| text.chars().count())
-            .unwrap_or(0);
     }
 
     /// 面板打开时应该自动聚焦的字段。
@@ -1582,147 +1548,18 @@ impl AppState {
         self.sheet.as_ref().map(Sheet::fields).unwrap_or(&[])
     }
 
-    /// Tab / Shift+Tab 在当前面板的字段间循环。
-    pub fn cycle_field(&self, delta: isize) -> Option<Field> {
-        let sheet = self.sheet.as_ref()?;
-        let fields = sheet.fields();
+    /// Tab / Shift+Tab：返回相对 `current` 的下一个字段（纯函数，便于测试）。
+    pub fn next_field(&self, current: Option<Field>, delta: isize) -> Option<Field> {
+        let fields = self.sheet_fields();
         if fields.is_empty() {
             return None;
         }
-        let current = self
-            .edit
-            .field
-            .and_then(|field| fields.iter().position(|candidate| *candidate == field));
-        let next = match current {
+        let position = current.and_then(|field| fields.iter().position(|item| *item == field));
+        let index = match position {
             Some(index) => (index as isize + delta).rem_euclid(fields.len() as isize) as usize,
             None => 0,
         };
-        Some(fields[next])
-    }
-
-    /// 当前聚焦字段的字符长度。
-    pub fn edit_len(&self) -> usize {
-        self.edit
-            .field
-            .and_then(|field| self.field_text(field))
-            .map(|text| text.chars().count())
-            .unwrap_or(0)
-    }
-
-    /// 在光标处插入文本（若刚刚 Ctrl+A，则先清空）。
-    pub fn edit_insert_at_cursor(&mut self, text: &str) {
-        let Some(field) = self.edit.field else {
-            return;
-        };
-        let cursor = self.edit.cursor.min(self.edit_len());
-        let select_all = self.edit.select_all;
-        if let Some(value) = self.field_mut(field) {
-            if select_all {
-                value.clear();
-            }
-            let byte = char_to_byte(value, if select_all { 0 } else { cursor });
-            value.insert_str(byte, text);
-        }
-        self.edit.cursor = if select_all {
-            text.chars().count()
-        } else {
-            cursor + text.chars().count()
-        };
-        self.edit.select_all = false;
-    }
-
-    /// 退格：有全选时清空，否则删除光标前一个字符。
-    pub fn edit_backspace_at_cursor(&mut self) {
-        let Some(field) = self.edit.field else {
-            return;
-        };
-        if self.edit.select_all {
-            if let Some(value) = self.field_mut(field) {
-                value.clear();
-            }
-            self.edit.cursor = 0;
-            self.edit.select_all = false;
-            return;
-        }
-        let cursor = self.edit.cursor.min(self.edit_len());
-        if cursor == 0 {
-            return;
-        }
-        if let Some(value) = self.field_mut(field) {
-            let end = char_to_byte(value, cursor);
-            let start = char_to_byte(value, cursor - 1);
-            value.replace_range(start..end, "");
-        }
-        self.edit.cursor = cursor - 1;
-    }
-
-    /// Delete：删除光标后的一个字符。
-    pub fn edit_delete_forward(&mut self) {
-        let Some(field) = self.edit.field else {
-            return;
-        };
-        if self.edit.select_all {
-            self.edit_backspace_at_cursor();
-            return;
-        }
-        let cursor = self.edit.cursor.min(self.edit_len());
-        if let Some(value) = self.field_mut(field) {
-            if cursor >= value.chars().count() {
-                return;
-            }
-            let start = char_to_byte(value, cursor);
-            let end = char_to_byte(value, cursor + 1);
-            value.replace_range(start..end, "");
-        }
-    }
-
-    /// 按字符移动光标（负数为左）。
-    pub fn edit_move_cursor(&mut self, delta: isize) {
-        let len = self.edit_len();
-        let cursor = self.edit.cursor.min(len) as isize + delta;
-        self.edit.cursor = cursor.clamp(0, len as isize) as usize;
-        self.edit.select_all = false;
-    }
-
-    pub fn edit_cursor_home(&mut self) {
-        self.edit.cursor = 0;
-        self.edit.select_all = false;
-    }
-
-    pub fn edit_cursor_end(&mut self) {
-        self.edit.cursor = self.edit_len();
-        self.edit.select_all = false;
-    }
-
-    pub fn edit_select_all(&mut self) {
-        if self.edit.field.is_some() {
-            self.edit.select_all = true;
-            self.edit.cursor = self.edit_len();
-        }
-    }
-
-    /// Ctrl+Backspace：删除光标前的一个「词」（连续的非空白字符）。
-    pub fn edit_backspace_word(&mut self) {
-        let Some(field) = self.edit.field else {
-            return;
-        };
-        let cursor = self.edit.cursor.min(self.edit_len());
-        let Some(value) = self.field_mut(field) else {
-            return;
-        };
-        let chars: Vec<char> = value.chars().collect();
-        let mut start = cursor;
-        while start > 0 && chars[start - 1].is_whitespace() {
-            start -= 1;
-        }
-        while start > 0 && !chars[start - 1].is_whitespace() {
-            start -= 1;
-        }
-        let begin = char_to_byte(value, start);
-        let end = char_to_byte(value, cursor);
-        value.replace_range(begin..end, "");
-        self.edit.cursor = start;
-        self.edit.select_all = false;
+        Some(fields[index])
     }
 
     // ---- 预览 ----
@@ -2047,16 +1884,6 @@ pub fn selection_summary(entries: &[&EntryMeta]) -> Vec<(&'static str, String)> 
     ]
 }
 
-/// 字符下标 → UTF-8 字节下标（越界时返回字符串长度）。
-///
-/// 光标以「字符」为单位，字符串切片以「字节」为单位；中文/emoji 下两者不等价。
-pub fn char_to_byte(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2095,9 +1922,15 @@ mod tests {
             PathBuf::from("/tmp"),
         ))));
         assert_eq!(state.sheet_primary_field(), Some(Field::CreateName));
-        state.edit.field = Some(Field::CreateName);
-        assert_eq!(state.cycle_field(1), Some(Field::CreateSources));
-        assert_eq!(state.cycle_field(-1), Some(Field::CreateDirectory));
+        assert_eq!(
+            state.next_field(Some(Field::CreateName), 1),
+            Some(Field::CreateSources)
+        );
+        assert_eq!(
+            state.next_field(Some(Field::CreateName), -1),
+            Some(Field::CreateDirectory)
+        );
+        assert_eq!(state.next_field(None, 1), Some(Field::CreateName));
     }
 
     #[test]
@@ -2107,50 +1940,29 @@ mod tests {
         state.sheet = Some(Sheet::Password(PasswordForm::new(PathBuf::from(
             "/tmp/encrypted-header.7z",
         ))));
-        state.focus_field(Field::PasswordPrompt);
-        state.edit_insert_at_cursor("secret123");
+        state.set_field_text(Field::PasswordPrompt, "secret123");
         assert_eq!(state.field_text(Field::PasswordPrompt), Some("secret123"));
         let (_, taken) = state.take_password_input().expect("取走密码");
         assert_eq!(taken, "secret123");
+        // 取走后字段必须清空，避免面板重开时还显示上次的密码。
+        assert_eq!(state.field_text(Field::PasswordPrompt), Some(""));
     }
 
     #[test]
-    fn text_editing_supports_cursor_select_all_and_delete() {
+    fn set_field_text_replaces_form_value() {
         let temp = tempfile::tempdir().expect("tempdir");
         let source = temp.path().join("资料");
         std::fs::create_dir_all(&source).expect("mkdir");
         let mut state = AppState::new();
         state.begin_create(vec![source], temp.path().to_path_buf());
 
-        let form = state.create_form_mut().expect("form");
-        form.name.clear();
-        state.focus_field(Field::CreateName);
-        state.edit_insert_at_cursor("abc");
-        assert_eq!(state.field_text(Field::CreateName), Some("abc"));
-        assert_eq!(state.edit.cursor, 3);
-
-        // 光标左移一位后插入：abXc。
-        state.edit_move_cursor(-1);
-        state.edit_insert_at_cursor("X");
-        assert_eq!(state.field_text(Field::CreateName), Some("abXc"));
-        assert_eq!(state.edit.cursor, 3);
-
-        // Ctrl+A 后输入会整体替换。
-        state.edit_select_all();
-        state.edit_insert_at_cursor("报告");
+        state.set_field_text(Field::CreateName, "报告");
         assert_eq!(state.field_text(Field::CreateName), Some("报告"));
-
-        // 退格删除一个中文字符，不会切坏 UTF-8。
-        state.edit_backspace_at_cursor();
-        assert_eq!(state.field_text(Field::CreateName), Some("报"));
-    }
-
-    #[test]
-    fn char_to_byte_handles_multibyte_text() {
-        assert_eq!(char_to_byte("abc", 2), 2);
-        assert_eq!(char_to_byte("报告", 1), 3);
-        assert_eq!(char_to_byte("报告", 9), 6);
-        assert_eq!(char_to_byte("📦x", 1), 4);
+        // 多次回写同一个值不会产生重复内容。
+        state.set_field_text(Field::CreateName, "报告");
+        assert_eq!(state.field_text(Field::CreateName), Some("报告"));
+        state.set_field_text(Field::CreateName, "");
+        assert_eq!(state.field_text(Field::CreateName), Some(""));
     }
 
     #[test]
@@ -2249,6 +2061,31 @@ mod tests {
             &state.sheet,
             Some(Sheet::Password(form)) if form.input.is_empty()
         ));
+    }
+
+    #[test]
+    fn password_sheet_reports_background_result() {
+        // LS-B3-01：密码校验在后台线程完成，结果回传后由状态收尾。
+        let (_temp, mut state) = sample_state();
+        state.sheet = Some(Sheet::Password(PasswordForm::new(PathBuf::from(
+            "/tmp/加密.zip",
+        ))));
+        let wrong = lumen_core::LumenError::new(ErrorCode::OpenPasswordRequired, "密码错误");
+        assert!(state.apply_password_result(Err(wrong)));
+        match &state.sheet {
+            Some(Sheet::Password(form)) => {
+                assert_eq!(form.attempts, 1, "失败一次要计数");
+                assert!(form.error.is_some(), "面板要显示失败原因");
+                assert!(form.input.is_empty(), "交出去的密码不能留在表单里");
+            }
+            other => panic!("密码错误时面板应保持打开：{other:?}"),
+        }
+
+        // 密码正确：替换压缩包并关闭面板。
+        let archive = state.archive.take().expect("archive");
+        assert!(state.apply_password_result(Ok(archive)));
+        assert!(state.sheet.is_none(), "打开成功后密码面板要关闭");
+        assert!(state.has_archive());
     }
 
     #[test]
