@@ -1,0 +1,776 @@
+From 1806fc4a23e5673be5f4d004d856be4d0a784f81 Mon Sep 17 00:00:00 2001
+From: Quality-Project-Creator <helloheyanzheng@163.com>
+Date: Sun, 20 Dec 2026 16:15:17 +0800
+Subject: [PATCH] =?UTF-8?q?docs(plan):=20=E5=AE=9A=E4=B9=89=20v0.2.0=20?=
+ =?UTF-8?q?=E5=8F=AF=E4=BF=A1=E5=88=9B=E5=BB=BA=E8=8C=83=E5=9B=B4=E4=B8=8E?=
+ =?UTF-8?q?=E9=AA=8C=E6=94=B6=E6=A0=87=E5=87=86?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ docs/plan/README.md         |  56 ++++
+ docs/plan/v0.2.0-scope.md   | 531 ++++++++++++++++++++++++++++++++++++
+ docs/release-notes-0.2.0.md | 149 ++++++++++
+ 3 files changed, 736 insertions(+)
+ create mode 100644 docs/plan/README.md
+ create mode 100644 docs/plan/v0.2.0-scope.md
+ create mode 100644 docs/release-notes-0.2.0.md
+
+diff --git a/docs/plan/README.md b/docs/plan/README.md
+new file mode 100644
+index 0000000..0896af6
+--- /dev/null
++++ b/docs/plan/README.md
+@@ -0,0 +1,56 @@
++# Lumen 版本列车
++
++本目录存放每个版本的范围说明。目标版本阶梯：
++
++```
++0.2.0 → 0.3.0 → 0.4.0 → 0.5.0 → 0.6.0 → 0.7.0 → 0.8.0 → 0.9.0 → 1.0.0
++```
++
++每个版本都必须满足同一组底线：
++
++1. 三平台可构建、可运行、可安装（当前形式为解压即用的发布包，安装器在 0.6.0 接入）；
++2. `fmt`、`clippy -D warnings`、workspace 全量测试、release build、`cargo deny --all-features` 全绿，
++   且全部带 `--locked`；
++3. 三平台 GUI E2E 用真实系统键鼠执行，录像、截图、JSON/Markdown 报告与应用日志齐全；
++4. 不靠放宽断言、重试或假通过维持绿色；环境阻断时显式标记 `RESTRICTED`/`BLOCKED` 并写根因。
++
++## 排期原则
++
++- **一版一个内聚主题**：格式能力、桌面集成、性能、系统分发、外观/无障碍不混在同一版。
++- **先补 v1.0 的硬缺口**：创建能力与加密、RAR/ISO 只读、分卷、原生对话框/拖放、安装与签名、
++  设置页/深色/i18n、无障碍与合规，按依赖与风险分散到各版。
++- **大重构单独成版**：图标视图虚拟化、`.tar.xz` 免落盘这类会改动核心路径的工作，不与小修补混排。
++- **每版留出验证余量**：新增 E2E 用例必须能在三平台稳定复现；无法稳定自动化的能力不进入该版，
++  或先以“能力探测 + 受限标记”方式接入。
++- **设置 schema 只向前兼容**：新字段取默认值、未知字段忽略；更高 schema 的写入策略在 0.8.0 固化。
++
++## 版本主题与范围边界
++
++| 版本 | 主题 | 核心范围 | 明确不在本版 |
++| --- | --- | --- | --- |
++| [0.2.0](v0.2.0-scope.md) | 可信创建 | 7Z 创建、ZIP/7Z 加密创建、创建后自检与手动校验、设置持久化（存储层 + 偏好记忆） | 原生对话框、拖放、分卷、RAR/ISO、TAR 创建、图标虚拟化、设置页、深色/i18n、无障碍、安装器 |
++| 0.3.0 | 桌面出入口 | 原生打开/保存/选择目录对话框；拖入与拖出；窗口位置与最近目录 | 新压缩格式、分卷、设置页 |
++| 0.4.0 | 格式覆盖 | RAR4/RAR5 只读（系统工具优先）、ISO 只读、外部工具能力探测 | RAR 创建、DMG、软件包容器扩展 |
++| 0.5.0 | 分卷与流式 | ZIP/7Z 分卷创建与读取、`.tar.xz` 流式免落盘、TAR 索引、TAR/TAR.GZ 创建 | 新只读格式、设置页 |
++| 0.6.0 | 系统集成与分发 | 三平台右键/服务、文件关联、MSI/DMG/AppImage、签名与公证 | 新压缩能力、外观改版 |
++| 0.7.0 | 视图与性能 | 图标视图虚拟滚动、万项目录基准、缩略图限流、大目录首屏预算 | 设置页、深色/i18n |
++| 0.8.0 | 设置、外观与语言 | 六页设置页、深色模式、中英双语、减少动效与系统主题跟随 | 无障碍、合规 |
++| 0.9.0 | 无障碍、安全与 1.0 硬化 | UIA/AX/AT-SPI、LS-11~15、SBOM/许可清单、模糊测试与安全审计复验、1.0 候选硬化 | 大功能 |
++| 1.0.0 | 稳定版 | 冻结格式/设置 schema、三平台签名产物、迁移与兼容承诺、完整文档 | — |
++
++> 0.3.0 起的范围在开工前必须补一份 `vX.Y.Z-scope.md`，沿用 0.2.0 的结构：
++> 目标与非目标、任务拆分、风险、验收标准、E2E 用例、门禁清单。上表只固定主题与顺序，
++> 不代替版本范围文档。
++
++## 0.2.0 的定位
++
++0.2.0 是版本列车第一站，不是 beta 补丁：
++
++- 它补齐 v1.0 最核心的「创建能力」缺口：目前只能创建普通 ZIP，7Z 与加密创建缺失；
++- 它把「创建出来的包是否可信」变成产品能力：创建事务内置校验，另有手动校验；
++- 它建立设置持久化基础设施，为 0.8.0 的设置页与后续所有“记住上次选择”提供唯一来源；
++- 它不碰原生对话框、拖放、分卷、RAR/ISO、图标虚拟化等高风险/大改动项，避免第一站就把
++  CI 绿线和 E2E 稳定性拖入泥潭。
++
++详细范围、任务拆分与验收标准见 [v0.2.0-scope.md](v0.2.0-scope.md)；
++面向用户的发布说明草稿见 [../release-notes-0.2.0.md](../release-notes-0.2.0.md)。
+diff --git a/docs/plan/v0.2.0-scope.md b/docs/plan/v0.2.0-scope.md
+new file mode 100644
+index 0000000..debdf1c
+--- /dev/null
++++ b/docs/plan/v0.2.0-scope.md
+@@ -0,0 +1,531 @@
++# Lumen v0.2.0 范围说明：可信创建
++
++| 项目 | 内容 |
++| --- | --- |
++| 版本 | `0.2.0`（版本列车第一站，非 beta 补丁） |
++| 状态 | 范围已冻结，待实现 |
++| 日期 | 2026-12-20 |
++| 作者 | 系统架构师 |
++| 基线 | `v0.1.0-beta.3`，main `09cbd13` |
++| 关联 | [版本列车](README.md)、[发布说明草稿](../release-notes-0.2.0.md)、ADR-0003、ADR-0005、ADR-0006 |
++
++---
++
++## 1. 目标
++
++**一句话：让 Lumen 的创建能力达到 v1.0 的及格线——能建 7Z、能加密、建完能自检，并记住用户的创建/解压偏好。**
++
++0.2.0 只做「创建」这一条主线，不掺桌面集成、不掺格式只读扩展、不掺大重构。
++完成后，用户应能把 Lumen 当作日常打包工具：普通 ZIP、7Z、带密码的 ZIP/7Z 都能创建，
++创建结果在落盘前已被完整校验，重启后默认选项与上次目录仍在。
++
++### 1.1 为什么是创建
++
++- v0.1 系列已经打通「打开 → 浏览 → 解压 → 创建 ZIP」，但 **只能创建普通 ZIP**；
++  7Z 创建与加密创建是 v1.0 的硬缺口，也是用户最常问的两项。
++- 创建是写入路径，安全与正确性风险高于只读；把 7Z 写入、加密、校验放在同一版，
++  可以围绕「一条创建事务」统一评审，避免后续版本反复改 `create` 与错误模型。
++- 桌面集成（原生对话框、拖放）需要新增三平台 E2E 驱动能力，风险与验证成本高；
++  放进 0.2.0 会把第一站的绿线押在 OS 对话框自动化上。放到 0.3.0 单独成版更稳。
++
++### 1.2 v1.0 反推与版本分配
++
++v1.0 必需的创建/信任能力：ZIP 创建（已有）、7Z 创建、加密创建、校验、分卷、TAR 创建。
++本版吃掉前三项 + 校验 + 设置持久化；分卷与 TAR 创建放 0.5.0（与 `.tar.xz`、TAR 索引同版，
++共用写入器抽象），避免 0.5.0 之后版本堆叠格式工作。其余能力按
++[版本列车](README.md) 的主题分散，不把 RAR/ISO、系统集成、外观/无障碍挤进后几版。
++
++---
++
++## 2. 范围
++
++### 2.1 本版交付（用户可感知）
++
++| # | 能力 | 用户可见结果 |
++| --- | --- | --- |
++| 1 | ZIP / 7Z 创建 | 新建面板有格式选择；名称自动带 `.zip` / `.7z`；图标、检查器、错误文案与真实格式一致 |
++| 2 | 7Z 压缩参数 | 默认 LZMA2；三档强度与用途预设生效；时间戳、空目录、0 B 文件、中文/空格/emoji 名称正确 |
++| 3 | ZIP 加密创建 | 可选 AES-256；密码二次确认；创建后用密码才能打开；Windows 资源管理器兼容性提示 |
++| 4 | 7Z 加密创建 | AES-256，可选「加密文件名」（头部加密）；未勾选时仍可列出文件名 |
++| 5 | 创建后自检 | 临时文件阶段逐条目校验，通过后才原子落盘；失败不留成品 |
++| 6 | 手动校验 | 任意已打开压缩包可执行校验；进度、取消、成功/失败条目统计；加密包复用密码面板 |
++| 7 | 偏好记忆 | 创建/解压/视图选项与上次目录重启后保留；设置文件损坏自动回退并备份 |
++| 8 | 安全与错误语义 | 新错误码可解释、可诊断；密码不落日志/设置/剪贴板；取消清理暂存 |
++
++### 2.2 明确不做
++
++- 原生文件对话框、拖入/拖出、窗口位置记忆（0.3.0）；
++- RAR / ISO 只读（0.4.0）；
++- 分卷创建/读取、`.tar.xz` 流式免落盘、TAR 索引、TAR/TAR.GZ 创建（0.5.0）；
++- 系统右键、文件关联、安装器、签名/公证（0.6.0）；
++- 图标视图虚拟化、万项目录性能收口（0.7.0）；
++- 设置页、深色模式、i18n（0.8.0）；
++- 无障碍树、LS-11~15、SBOM/合规（0.9.0）；
++- 压缩包编辑、RAR 创建、DMG、Mini 窗口、包内搜索（不在 1.0 前的本阶段）。
++
++### 2.3 候选能力取舍
++
++| 候选 | 结论 | 理由 |
++| --- | --- | --- |
++| 7Z 创建 | **选入** | v1.0 硬缺口；`sevenz-rust2` 纯 Rust 已有 `ArchiveWriter`，与现有只读后端同源，许可证可控 |
++| 加密创建 | **选入** | v1.0 硬缺口；ZIP AES-256 与 7Z AES-256/头部加密都能在同一创建事务内完成，安全评审可一次做完 |
++| 校验 | **选入** | 与「创建后自检」共用读取路径；没有校验的加密/7Z 创建不可信，属于同一主题 |
++| 设置持久化 | **选入（存储层 + 偏好记忆，不含设置页）** | 后续设置页、默认值、上次目录都依赖它；本版只建唯一来源，不做六页 UI |
++| 原生文件对话框 | 推迟到 0.3.0 | 三平台 OS 对话框的自动化差异大，需新增 E2E 驱动能力；单独成版可与拖放一起验证 |
++| 拖放 | 推迟到 0.3.0 | 拖入/拖出涉及 Windows OLE/CF_HDROP、macOS NSPasteboard、Linux XDND，平台工作量大，且需要新的真机 E2E 手法 |
++| 图标视图虚拟化 | 推迟到 0.7.0 | 是视图层大重构，与创建主线无关；与万项目录基准、缩略图限流同版更合理 |
++| 文件图标虚拟化 | 推迟到 0.7.0 | 与图标视图虚拟化同源，避免拆成两次视图改造 |
++| RAR / ISO 支持 | 推迟到 0.4.0 | RAR 需要先定「系统工具 vs crate」的许可方案（ADR-0003 复审）；ISO 只读是独立后端 |
++| 分卷 | 推迟到 0.5.0 | 会改动创建/读取/错误码/暂存策略，和 7Z/加密同版会放大写入路径风险 |
++| `.tar.xz` 免落盘 | 推迟到 0.5.0 | 属于归档层流式重构，与分卷/TAR 索引同版 |
++| LS-11~15 遗留项 | 推迟到 0.9.0 | 安全/合规批次；本版校验按条目逐条读取，不依赖名称索引，不会被 LS-11 阻塞 |
++| TAR 创建 | 推迟到 0.5.0 | 本版只新增一个写入后端（7Z）；TAR 创建与分卷/TAR 索引共用抽象，避免一版两个新写入器 |
++
++> 对 ADR-0003 的调整：ADR-0003 的格式矩阵把 TAR 创建标注为 v0.2。本范围将其顺延到 0.5.0，
++> 理由是本版已有 7Z 写入端 + 加密 + 校验，TAR 创建的用户需求与风险优先级低于 7Z。
++> 实现前由架构师在 ADR-0003 追加一条修订说明，避免文档与实现漂移。
++
++---
++
++## 3. 架构约束
++
++### 3.1 统一的创建门面
++
++`lumen-archive` 只暴露一个创建入口，格式差异在内部静态分发（与现有 `Backend` 枚举一致，
++不引入 trait 对象）：
++
++```rust
++// crates/lumen-archive/src/create/mod.rs
++pub struct CreateOptions {
++    pub destination: PathBuf,
++    pub sources: Vec<PathBuf>,
++    pub format: ArchiveFormat,          // 本版只允许 Zip / SevenZ
++    pub level: CompressionLevel,
++    pub clean_macos_metadata: bool,
++    pub overwrite: OverwritePolicy,
++    pub encryption: Option<EncryptionOptions>,
++    pub verify_after_create: bool,
++}
++
++pub enum EncryptionOptions {
++    ZipAes256 { password: SecretString },
++    SevenZAes256 { password: SecretString, encrypt_header: bool },
++}
++
++pub struct CreateOutcome {
++    pub path: PathBuf,
++    pub format: ArchiveFormat,
++    pub entries: usize,
++    pub bytes_in: u64,
++    pub bytes_out: u64,
++    pub encrypted: bool,
++    pub verified: bool,
++}
++
++pub fn create_archive(
++    options: &CreateOptions,
++    progress: &dyn ProgressSink,
++    cancel: &CancelToken,
++) -> Result<CreateOutcome>;
++```
++
++约束：
++
++1. `CreateOptions` 的 `Debug` 必须把密码显示为 `***`；`EncryptionOptions` 不实现 `Clone`，
++   避免多份明文副本；析构时清零。
++2. 计划阶段（`plan_entries`）只有一份：来源遍历、符号链接跳过、macOS 辅助文件过滤、目标自身排除、
++   条目名去重、`sanitize` 校验都复用现有逻辑；ZIP/7Z 写入器只负责序列化。
++3. 目标扩展名由 `format.extension()` 决定；`CreateForm` 不再硬编码 `.zip`。
++4. 格式能力由 `ArchiveFormat::can_create()` 决定；UI 只展示可用格式，不出现假选项。
++5. 创建入口继续在后台执行器运行，UI 线程只收进度与结果；不新增同步写盘路径。
++
++### 3.2 创建事务（安全核心）
++
++```
++预检（来源/名称/格式/密码/磁盘空间）
++  → 规划条目（去重、过滤、路径安全）
++  → 目标目录内创建私有临时文件 .lumen-create-*.<ext>
++  → 写入 + flush + sync_all
++  → 重新以只读方式打开临时文件，逐条目校验（名称/大小/CRC）
++  → 校验通过 → 原子提交（Unix rename；Windows 备份-换名-删备份）
++  → 失败/取消 → 删除临时文件，目标位置零残留
++```
++
++不可协商：
++
++- **先校验后提交**：`verify_after_create = true` 时，校验失败返回 `CP-05`，不产生成品；
++  临时文件必须清理。校验是事务的一部分，不是「创建成功后再提示」。
++- 临时文件必须与目标同盘（同一目录），否则 rename 不原子；不允许写到系统临时目录再复制。
++- 替换已有包继续沿用 `commit_archive`：先备份旧包，失败回滚；任何时刻磁盘上至少有一份完整包。
++- 创建前检查可用空间：预估输入总量 + 临时文件 + 余量；不足返回 `CP-03`，不开始写入。
++- 临时文件权限沿用 0666 + umask；Unix 暂存目录/临时文件不额外放宽权限。
++- 取消在条目边界与写入器读取回调中检查；7Z 写入器的取消通过返回 `Interrupted` 传播，
++  统一映射为 `TASK-01`。
++
++### 3.3 7Z 写入器
++
++依赖：`sevenz-rust2 0.28`，启用 `compress` 与 `aes256`（及 `util` 如需要）。
++许可证 Apache-2.0，纯 Rust，不捆绑 7-Zip 二进制；新增传递依赖（aes/cbc/sha2 等）必须先过
++`deny.toml` 白名单与 `cargo deny`。
++
++约束：
++
++1. 用 `ArchiveWriter` 写 `File`（`Write + Seek`）；条目名统一 `/`，中文 UTF-8。
++2. 默认 LZMA2；`CompressionLevel` 到 7Z 参数的映射只在一处（`lumen-core::preset`），
++   ZIP 的 deflate level 与 7Z 的 LZMA2 level/dict 分开映射，不共用数值假设。
++3. **内存上限**：采用有界固实块——按未压缩字节分组（默认 64 MiB/块，可配置常量），
++   组内用固实压缩，组间 flush；禁止把整个输入读入内存。archive 级别的条目元数据仍需可控。
++4. 目录条目无数据，用 `push_archive_entry(entry, None)`；空文件也要有独立条目与 CRC。
++5. 时间戳：7Z 使用 NTTime（UTC）；写入前把文件 mtime 转 UTC，读取端按同一口径显示。
++6. 进度：用计数 `Read` 包装器按字节上报；取消时返回 `io::ErrorKind::Interrupted`。
++7. 加密：`AesEncoderOptions` + `set_encrypt_header(encrypt_header)`；密码为空视为无效；
++   未加密时不得误用默认头部加密。
++8. 失败路径：`ArchiveWriter` 的错误统一映射为 `LumenError`，不得把库错误泄漏到 UI；
++   临时文件由事务层清理。
++
++### 3.4 ZIP 加密写入
++
++- 使用 `zip 9.9` 的 `FileOptions<ExtendedFileOptions>` 与 `with_aes_encryption(AesMode::Aes256, password)`；
++  不再使用 `SimpleFileOptions`（它不支持 AES 写入）。
++- 目录条目不加密；文件条目统一 AES-256、随机盐（`zip` crate 按条目大小选择 AE-1/AE-2，
++  两者都是 AES-256）；不提供 ZipCrypto 选项。
++- 加密与未加密写入共用条目规划与时间戳逻辑；加密只改变 `FileOptions` 与错误文案。
++- 兼容性提示：ZIP AES 在 Windows 资源管理器不能直接打开；创建面板在选择「ZIP + 加密」时
++  显示一条说明，建议 7Z 或 7-Zip/WinRAR；不自动切换格式。
++- 密码 UTF-8；长度与确认校验在 UI 与归档层各做一次（归档层不信任 UI）。
++
++### 3.5 校验
++
++新增 `lumen-archive::verify`，与解压共享读取后端，但不写盘：
++
++```rust
++pub struct VerifyOptions {
++    pub password: Option<SecretString>,
++    pub limits: VerifyLimits,   // 复用打开/解压的条目数、层级、单条/总量/膨胀比
++}
++
++pub struct VerifyOutcome {
++    pub entries: usize,
++    pub bytes: u64,
++    pub failures: Vec<VerifyFailure>, // 最多保留前 N 条，避免内存膨胀
++}
++
++pub fn verify_archive(path: &Path, options: &VerifyOptions,
++                      progress: &dyn ProgressSink, cancel: &CancelToken)
++                      -> Result<VerifyOutcome>;
++```
++
++约束：
++
++1. 逐条目读取到 `io::sink()`；ZIP/7Z 依赖库的 CRC 校验，TAR/流式格式校验可读性与声明大小。
++2. 不依赖「名称 → 索引」映射来遍历，重复条目也要逐条校验（为 LS-11 留余地）。
++3. 加密包缺密码返回 `OPEN-04`；密码错误与内容损坏必须区分（`OPEN-04` vs `VF-01`）。
++4. 输出上限、条目数、层级沿用 `OPEN-06` / `EX-08` 的既有硬上限；超限立即停止，不继续解码。
++5. 取消在条目边界与解码读取回调中检查；取消后不留下任何文件。
++6. 校验结果只包含条目名、失败类型与计数，不包含密码；日志同样不写密码。
++
++### 3.6 设置持久化
++
++数据模型继续放在 `lumen-core::settings`（纯数据、可单测）；文件位置与原子写放在
++`lumen-platform`；加载/保存时机在应用与 UI 层。
++
++```rust
++// lumen-core::settings
++pub struct Settings {
++    pub schema_version: u32,          // 本版 = 1，#[serde(default)]
++    pub general: GeneralSettings,
++    pub compress: CompressSettings,   // 增加 default_format / verify_after_create
++    pub extract: ExtractSettings,
++    pub appearance: AppearanceSettings,
++    pub last_create_dir: Option<PathBuf>,
++    pub last_extract_dir: Option<PathBuf>,
++}
++```
++
++约束：
++
++1. **唯一来源**：UI 不自己维护第二份偏好；`AppState` 持有 `Settings`，所有默认值从它读取。
++2. **原子写**：同目录临时文件 + `sync_all` + rename；Unix 0600；Windows 用替换语义。
++   写入失败只记日志，不阻断用户操作；下次变更再试。
++3. **损坏恢复**：解析失败时把原文件改名为 `settings.bad.json`，使用默认值启动，日志记录原因；
++   不向用户弹错误对话框。
++4. **向前兼容**：缺字段取默认值、未知字段忽略；`schema_version` 高于当前版本时只读加载，
++   不覆盖写回（避免降级丢字段），并在日志中提示。
++5. **不存秘密**：设置文件不得包含密码、密钥、压缩包内容；`Debug` 不打印敏感路径以外的东西。
++6. **时机**：UI 变更后去抖保存（建议 300–500 ms），应用退出前 flush；不在创建/校验任务中同步写盘。
++7. 本版不提供设置页；偏好通过实际操作形成，创建/解压面板与视图控件是入口。
++
++### 3.7 错误码
++
++新增以下稳定错误码（`lumen-core::error`，必须带标题、恢复动作、级别、单测）：
++
++| 码 | 触发 | 恢复动作 | 级别 |
++| --- | --- | --- | --- |
++| `CP-04` | 加密参数无效（空密码、确认不一致、长度不足、格式不支持该加密） | 修改密码或改用支持的格式 | Error |
++| `CP-05` | 创建后自检失败（临时文件未通过校验） | 重试；若仍失败，换格式或反馈诊断 | Error |
++| `CP-06` | 待压缩内容过于复杂（条目数/层级超上限） | 分批压缩或减少目录层级 | Error |
++| `VF-01` | 校验发现损坏条目 | 重新下载/获取压缩包，或只解压未损坏部分 | Error |
++
++- 密码错误仍用 `OPEN-04`；取消仍用 `TASK-01`；磁盘不足仍用 `CP-03` / `EX-01`。
++- 错误详情与日志不得包含密码；`diagnostic()` 继续脱敏用户路径。
++- 错误码是契约：新增可以，改名/改语义必须走 ADR。
++
++### 3.8 UI 与状态
++
++- `CreateForm` 增加 `format: ArchiveFormat`、`encryption: Option<EncryptionForm>`、
++  `verify_after_create: bool`；`destination()` 按格式补扩展名；`to_options()` 返回统一
++  `CreateOptions`。
++- 加密表单：密码 + 确认两个 `TextInput`（secret 模式），复用现有 `seal_secret` / `wipe` 语义；
++  `encrypt_header` 仅 7Z 显示；ZIP + 加密显示兼容性说明；不展示未实现的分卷/算法等假选项。
++- Tab 顺序固定：格式 → 名称 → 位置 → 内容 → 压缩强度 → 用途 → 密码 → 确认 → 头部加密 →
++  创建后自检 → 创建按钮；Enter 提交、Esc 取消、Tab 切换沿用根视图分派。
++- 手动校验入口：工具区/检查器提供「校验压缩包」，并提供跨平台快捷键（建议
++  `Ctrl/Cmd+Shift+T`，键帽由 `lumen-platform::shortcuts` 生成）。快捷键必须写「快捷键命中」日志。
++- 校验进度复用任务中心；结果用面板或 Toast 呈现，列出通过/失败条目数与首个失败条目；
++  任务运行中禁用重复校验、禁用创建提交。
++- UI 不出现 `cfg(target_os)`；设置目录、快捷键键帽走 `lumen-platform`。
++
++### 3.9 可观测性（E2E 判据）
++
++应用必须输出稳定、可轮询的日志行（不含密码）：
++
++- `创建格式 format=zip|7z`、`加密 已启用/未启用`、`创建后自检 已启用/未启用`；
++- `开始创建压缩包`、`创建压缩包完成`、`创建压缩包失败`；
++- `创建后校验通过`、`创建后校验失败`；
++- `开始校验`、`校验通过`、`校验失败`；
++- `设置已加载 path=…`、`设置已保存`、`设置损坏，已回退默认值`；
++- `快捷键命中 ctrl+shift+t`（或平台等价键帽）；
++- 窗口标题保持现有 `Lumen — <包名>` 规则，便于 E2E 状态判断。
++
++---
++
++## 4. 任务拆分
++
++> 依赖顺序：A → B → C → E/F；D 与 C 并行；G 在 E 完成后收口。
++> 每个任务都以「能通过对应门禁 + 有测试」为完成定义（DoD），不以“代码写完”为完成。
++
++### 阶段 A：决策与依赖（必须先做）
++
++| ID | 任务 | 文件 | 依赖 | DoD |
++| --- | --- | --- | --- | --- |
++| A1 | 起草 ADR-0008：7Z 写入、ZIP AES、校验语义、设置 schema | `docs/adr/0008-creation-encryption-and-verify.md` | 无 | 记录候选库/特性、许可证、内存策略、替代方案与复审触发条件 |
++| A2 | 依赖特性与锁文件更新 | `Cargo.toml`、`Cargo.lock`、`deny.toml` | A1 | `sevenz-rust2` 启用 `compress,aes256`；三平台可编译；`cargo deny --all-features --locked check` 绿 |
++| A3 | 技术验证（spike）：7Z 有界内存写入、ZIP AES 写入、校验读取 | 临时脚本，不入库 | A2 | 512 MiB 输入峰值 RSS 目标 ≤ 384 MiB；4 GiB 输入峰值 RSS ≤ 512 MiB；ZIP AES 可被 7z CLI 校验 |
++| A4 | 更新 ADR-0003 修订说明（TAR 创建顺延 0.5.0） | `docs/adr/0003-archive-backends.md` | 无 | 文档与 0.2.0 范围一致，注明理由 |
++
++> A3 是硬门禁：如果 `sevenz-rust2` 的写入无法做到有界内存，先降级为「按条目非固实块」
++> 并记录压缩率取舍；仍不达标则把 7Z 创建移出 0.2.0（只保留加密 ZIP + 校验 + 设置），
++> 由架构师重新冻结范围。不得带着已知内存缺陷进入实现。
++
++### 阶段 B：领域模型与错误码
++
++| ID | 任务 | 文件 | 依赖 | DoD |
++| --- | --- | --- | --- | --- |
++| B1 | `ArchiveFormat::can_create` 支持 SevenZ；新增创建格式列表/默认扩展名辅助 | `crates/lumen-core/src/format.rs` | 无 | 单测：ZIP/7Z 可创建，其余不可；扩展名正确 |
++| B2 | 新增 `CP-04` / `CP-05` / `CP-06` / `VF-01` | `crates/lumen-core/src/error.rs` | 无 | 标题/恢复动作/级别非空；单测覆盖；`docs/architecture.md` 错误表同步 |
++| B3 | 压缩强度到 ZIP deflate / 7Z LZMA2 的映射 | `crates/lumen-core/src/preset.rs` | 无 | 单测：三档强度、用途预设、7Z 参数映射稳定 |
++| B4 | 设置模型扩展：schema、默认创建格式、创建后自检、上次目录 | `crates/lumen-core/src/settings.rs` | 无 | 旧 JSON 可读；新字段默认值正确；JSON round-trip；无密码字段 |
++| B5 | 创建路径安全常量与复用校验（条目数/层级/名称） | `crates/lumen-core/src/safety.rs`、`naming.rs` | 无 | 单测：超限/非法名称被拒；与解压侧口径一致 |
++
++### 阶段 C：归档层
++
++| ID | 任务 | 文件 | 依赖 | DoD |
++| --- | --- | --- | --- | --- |
++| C1 | 拆分创建模块：门面、条目规划、格式分发 | `crates/lumen-archive/src/create/{mod.rs,plan.rs}`、删除 `create.rs` | A2、B1、B3 | `create_archive` 可编译；规划逻辑行为与旧 `create_zip` 一致；现有创建测试全绿 |
++| C2 | ZIP 写入器迁移 + AES-256 | `crates/lumen-archive/src/create/zip.rs` | C1 | ZIP 明文/AES 往返；时间戳、空目录、0 B、中文/emoji；AES 用 7z CLI 复核 |
++| C3 | 7Z 写入器：LZMA2、有界固实块、时间戳、目录条目、取消、进度 | `crates/lumen-archive/src/create/sevenz.rs` | C1、A3 | 7Z 往返；7z CLI `t` 通过；512 MiB 峰值 RSS 达标；取消清理 |
++| C4 | 7Z 加密：AES-256 + 可选头部加密 | `create/sevenz.rs`、`create/mod.rs` | C3 | 正确密码可读；无密码/错密码 `OPEN-04`；头部加密时无密码无法列名 |
++| C5 | 校验模块 | `crates/lumen-archive/src/verify.rs` | C2、C3、B2 | ZIP/7Z/TAR/流式校验；损坏样本 `VF-01`；加密密码流；取消 `TASK-01`；无写盘 |
++| C6 | 创建事务接入校验与提交 | `create/mod.rs`、`crates/lumen-archive/src/cleanup.rs` | C2–C5 | 校验失败不落成品；临时文件 `.7z` 也纳入清理；替换回滚 |
++| C7 | 导出与回归测试 | `crates/lumen-archive/src/lib.rs`、`tests/{create_formats.rs,verify.rs,roundtrip.rs}` | C1–C6 | 新增 ≥ 20 条归档层测试；`cargo test -p lumen-archive --locked` 绿 |
++
++### 阶段 D：设置存储（可与 C 并行）
++
++| ID | 任务 | 文件 | 依赖 | DoD |
++| --- | --- | --- | --- | --- |
++| D1 | 平台配置目录 | `crates/lumen-platform/src/env.rs` | 无 | Windows `%APPDATA%\Lumen`；macOS `~/Library/Application Support/Lumen`；Linux XDG；单测覆盖回退 |
++| D2 | 设置读写：原子写、0600、损坏备份、schema 只读策略 | `crates/lumen-platform/src/settings.rs` | D1、B4 | tempdir 单测：读写、损坏恢复、原子性、权限、未来 schema 不覆盖 |
++| D3 | 平台层导出 | `crates/lumen-platform/src/lib.rs` | D2 | 编译与单测通过；无 UI 依赖 |
++
++### 阶段 E：UI、状态与应用
++
++| ID | 任务 | 文件 | 依赖 | DoD |
++| --- | --- | --- | --- | --- |
++| E1 | `CreateForm` 支持格式/加密/自检；扩展名按格式；密码校验与 Drop 清零 | `crates/lumen-ui/src/state.rs` | B1、B3、B4、C1 | 单测：`destination()`、密码不一致、格式能力、Debug 脱敏 |
++| E2 | `AppState` 接入 `Settings`：默认值、上次目录、变更标记 | `state.rs` | B4、D2 | 单测：默认值应用、重启式加载、视图/排序持久化字段 |
++| E3 | 创建面板 UI：格式选择、加密区、兼容性提示、Tab 顺序、日志 | `crates/lumen-ui/src/root.rs`、`components.rs`、`theme.rs` | E1 | 面板可键盘操作；无假选项；截图检查；日志标记齐全 |
++| E4 | 创建任务分发 `create_archive`；进度/取消/结果 | `root.rs` | C6、E1 | 7Z/ZIP 都能后台创建；失败原因可读；任务中心状态正确 |
++| E5 | 手动校验入口、快捷键、进度、结果面板 | `root.rs`、`crates/lumen-platform/src/shortcuts.rs` | C5、E2 | 校验成功/失败/取消三条路径；快捷键日志；无重复任务 |
++| E6 | 设置保存钩子（去抖 + 退出 flush）与加载日志 | `root.rs`、`crates/lumen-app/src/main.rs` | D2、E2 | 重启后恢复；损坏文件不阻断启动；日志含路径与结果 |
++| E7 | 版本号与发布元数据 | `Cargo.toml`、`Cargo.lock` | E1–E6 | `0.2.0`；`--locked` 可用；不改发布产物命名 |
++
++### 阶段 F：测试、E2E 与文档
++
++| ID | 任务 | 文件 | 依赖 | DoD |
++| --- | --- | --- | --- | --- |
++| F1 | 单测/集成测试补齐 | `crates/**/tests`、各模块 `#[cfg(test)]` | B–E | 新增 ≥ 30 条；整体 0 failed；覆盖错误码、设置、加密、校验 |
++| F2 | E2E 样本：7Z、加密、坏 CRC、设置基线 | `tests/e2e/make_data.py` | C2–C5 | manifest 含期望 SHA256/条目；坏样本可复现 |
++| F3 | E2E 驱动：新用例、重启应用、RSS/任务断言 | `tests/e2e/run_e2e.py`、`e2e_driver.py` | F2、E3–E5 | 7 个新用例本机 Linux 先过；真键盘/鼠标；无固定 sleep |
++| F4 | CI 调整：E2E 超时/新用例；Linux 性能冒烟 job | `.github/workflows/ci.yml`、`e2e.yml` | F3 | 三平台 E2E 27/27；性能 job 独立且必过；不降低任何既有门禁 |
++| F5 | 文档：e2e.md、architecture 限制/错误表、CHANGELOG、发布说明定稿 | `docs/e2e.md`、`docs/architecture.md`、`CHANGELOG.md`、`docs/release-notes-0.2.0.md` | 实现完成 | 文档与实现一致；发布说明去掉“草稿”状态 |
++| F6 | 发布验证：三平台产物、SHA256SUMS、安装/启动冒烟 | `.github/workflows/release.yml`（如需） | F4、F5 | 三行校验一致；三平台可启动并创建 7Z |
++
++---
++
++## 5. 风险与应对
++
++| # | 风险 | 影响 | 应对 | 是否改 CI/矩阵 |
++| --- | --- | --- | --- | --- |
++| R1 | `sevenz-rust2` 写入 API 较新，固实块可能全量缓冲 | 大文件 OOM，创建不可用 | A3 spike 先行；按 64 MiB 分组固实；必要时退化为按条目非固实块；固定版本并提交锁文件 | 新增 Linux 性能冒烟 job（512 MiB 样本，采样峰值 RSS） |
++| R2 | ZIP AES 在 Windows 资源管理器不可用 | 用户以为包坏了 | 创建面板明确提示；文档说明；不自动改格式；E2E 用 7z CLI 验证 | 否 |
++| R3 | 7Z 加密/头部加密参数不兼容其他工具 | 用户换工具打不开 | 用 7-Zip CLI 做 oracle 覆盖 `l`/`t`/`x`；记录参数；固定库版本 | E2E 三平台均已有 7z，无需新增依赖 |
++| R4 | 创建面板新增控件导致 E2E 坐标/焦点漂移 | 旧 20 个用例变红 | 优先用 Tab/Enter/快捷键与日志判据；坐标常量集中；新增 `create-sheet.png` 证据 | E2E 驱动小改；不改矩阵 |
++| R5 | 创建 + 自检使写入耗时翻倍 | 大包创建慢，用户取消 | 校验只读临时文件、顺序读、8 MiB 缓冲；进度分两段；允许关闭自检（设置项） | 否 |
++| R6 | 临时文件 + 成品占双倍磁盘 | 目标盘空间不足 | 预检可用空间（输入总量 + 余量）；`CP-03`；同目录临时文件；失败清理 | 否 |
++| R7 | 设置文件损坏/并发写/降级丢字段 | 启动失败或偏好丢失 | 原子写、损坏备份回退、`schema_version` 高版本只读、单测覆盖 | 否 |
++| R8 | 新依赖许可证/构建时间上升 | `cargo deny` 红或 CI 变慢 | A2 先跑 deny；只开必要 features；缓存 key 不变；记录构建时间 | ci.yml 门禁不变，`cargo deny` 继续必过 |
++| R9 | 7Z 时间戳/时区与 ZIP 口径不一致 | 显示时间偏差 | 7Z 统一 UTC；ZIP 沿用现有本地墙上时间；E2E 只断言年份/非 1980，不做跨时区精确断言 | 否 |
++| R10 | 校验把“密码错误”误判为“内容损坏” | 用户被误导 | 先区分密码/加密标记，再报 `VF-01`；单测覆盖 | 否 |
++| R11 | E2E 用例从 20 增至 27，60 分钟超时吃紧 | CI 超时或被迫删用例 | 小样本（≤64 MiB）跑 GUI；4 GiB 性能只在 Linux 性能 job；失败快速判据；必要时把 e2e 超时提到 75 分钟 | `e2e.yml` 超时调整；新增 `perf-smoke` job |
++| R12 | 取消 7Z 写入留下半成品 | 用户磁盘脏 | 事务层 TempDir + 取消返回 `Interrupted`；E2E `create_cancel` 断言无 `.lumen-create-*` | 否 |
++
++### 5.1 CI 与测试矩阵调整清单
++
++1. `ci.yml`：不新增平台；保留 fmt / clippy（三平台）/ test（三平台）/ build（三平台）/ deny（ubuntu）；
++   全部命令继续 `--locked`。新增一个 **Linux-only `perf-smoke`** job：
++   release 构建 + 512 MiB 样本创建 7Z + 采样峰值 RSS，阈值超限即红；不替代 GUI E2E。
++2. `e2e.yml`：三平台矩阵不变；`timeout-minutes` 从 60 调整为 75（用例增加）；
++   依赖安装不变（Windows `choco 7zip ffmpeg`、macOS `brew p7zip ffmpeg`、Linux `p7zip-full ffmpeg` 已有）。
++3. `release.yml`：产物命名不变；发布后必须下载附件核对 `SHA256SUMS` 三行。
++4. 分支保护：`gui-e2e (windows-latest)` 继续 required；新增 `perf-smoke` 设为 required；
++   Linux/macOS E2E 在稳定后设 required（macOS TCC 受限时按 `RESTRICTED` 规则处理）。
++
++---
++
++## 6. 验收标准
++
++### 6.1 功能验收点
++
++| ID | 验收点 | 通过条件 |
++| --- | --- | --- |
++| AC-01 | 格式选择 | 新建面板可在 ZIP/7Z 间切换；名称扩展名、图标、检查器格式、错误文案一致；不可创建格式不展示 |
++| AC-02 | 7Z 往返 | 含 0 B、空目录、中文、空格、emoji、深层目录、1500 条目的来源创建 7Z；用 7z CLI `t` 通过；GUI 打开后条目名/大小/SHA256 与 manifest 一致 |
++| AC-03 | ZIP AES-256 | 创建的 ZIP 用 7z CLI 需密码才能列出/解压；`7z l -slt` 显示 AES-256；Python `zipfile` 无法直接读取；GUI 无密码 `OPEN-04`、正确密码可浏览/解压 |
++| AC-04 | 7Z AES-256 | 正确密码可打开/解压；错误密码 `OPEN-04`；勾选头部加密时无密码无法列名；未勾选时可列名但内容仍需密码 |
++| AC-05 | 密码卫生 | 空密码、确认不一致、少于 8 字符返回 `CP-04`；密码不出现在日志、`diagnostic()`、设置文件、剪贴板；表单关闭/提交后组件内明文被清零 |
++| AC-06 | 创建事务 | 校验失败（注入/坏写）返回 `CP-05`，目标位置无成品、无 `.lumen-create-*` 残留；替换场景旧包仍在 |
++| AC-07 | 手动校验成功 | 对有效 ZIP/7Z/TAR/流式包执行校验，结果条目数与 manifest 一致；任务中心显示完成；不写目标目录 |
++| AC-08 | 手动校验失败 | 对坏 CRC 的 ZIP 校验返回 `VF-01`，报告首个失败条目；应用可继续操作；源文件未被修改 |
++| AC-09 | 校验加密/取消 | 加密包校验需密码；错误密码 `OPEN-04`；取消返回 `TASK-01`，响应 ≤ 200 ms，无残留 |
++| AC-10 | 偏好持久化 | 修改格式/强度/预设/覆盖/解压目标/视图/排序/上次目录后退出并重启，全部恢复；创建默认格式生效 |
++| AC-11 | 设置损坏 | 写入非法 JSON 后启动，应用正常打开、使用默认值、生成 `settings.bad.json`、日志有原因 |
++| AC-12 | 默认值应用 | 创建/解压面板初始值与设置一致；「保留两者/替换/跳过/询问」行为不回归；扩展名不硬编码 `.zip` |
++| AC-13 | 错误码 | `CP-04/05/06`、`VF-01` 有标题、恢复动作、级别与非空单测；密码错误仍 `OPEN-04`，取消仍 `TASK-01` |
++| AC-14 | 回归 | 现有 20 个 E2E 用例全部保持 PASS；旧 ZIP/7Z/TAR 包打开/解压行为不变 |
++| AC-15 | 可观测性 | 3.9 节日志行全部出现；E2E 可用日志与窗口标题判断状态；窗口不卡死（`window_responding` 为真） |
++
++### 6.2 性能与安全约束
++
++| ID | 约束 | 阈值/验证方式 |
++| --- | --- | --- |
++| PC-01 | 7Z 创建内存与输入大小解耦 | 512 MiB 输入峰值 RSS ≤ 384 MiB；4 GiB 输入峰值 RSS ≤ 512 MiB（Linux release，`/proc/<pid>/status` VmHWM） |
++| PC-02 | ZIP AES 创建内存 | 512 MiB 输入峰值 RSS ≤ 128 MiB |
++| PC-03 | 校验内存 | 1 GiB 包校验峰值 RSS ≤ 64 MiB；只读，不落盘 |
++| PC-04 | 取消响应 | 创建/校验取消在条目边界 200 ms 内生效；任务状态变 `TASK-01` |
++| PC-05 | UI 响应 | 创建/校验期间窗口保持响应；E2E `window_responding` 为真；进度更新 ≥ 4 次/秒（有总量时） |
++| SC-01 | 路径安全 | 创建条目全部经 `sanitize`；拒绝绝对路径、`..`、盘符、UNC、Windows 保留名、控制字符；符号链接不打包 |
++| SC-02 | 暂存与原子性 | 临时文件在目标目录内、私有；写完 `sync_all`；校验通过才 rename；取消/失败零残留 |
++| SC-03 | 密码生命周期 | 不在日志/诊断/设置/命令行/剪贴板；`SecretString`/`wipe_secret` 清零；`Debug` 显示 `***` |
++| SC-04 | 加密强度 | ZIP AES-256 随机盐（AE-1/AE-2 由库选择）；7Z AES-256；不提供 ZipCrypto；空密码拒绝 |
++| SC-05 | 解压炸弹 | 校验/创建沿用条目数 100,000、层级 64、单条 8 GiB、总量 `min(包×200, 32 GiB)`、膨胀比 100 的既有上限 |
++| SC-06 | 错误不泄漏 | 底层库错误不直接展示；`diagnostic()` 脱敏路径；密码错误与内容损坏可区分 |
++| SC-07 | 依赖合规 | `cargo deny --all-features --locked check` 四项全绿；新依赖无 C 工具链；许可证在白名单 |
++| SC-08 | 隐私 | 无网络请求、无遥测；设置文件只存本地偏好，不含密码/内容 |
++
++### 6.3 新增 E2E 用例清单
++
++> 全部用例使用真实系统键鼠（Windows `SendInput` / Linux `XTest` / macOS `CGEvent`），
++> 全程 mp4 录像（`ffprobe` 校验可播放）、关键步骤截图、JSON + Markdown 报告、应用日志与测试数据。
++> 输入后用剪贴板哨兵回读校验；快捷键以「快捷键命中」日志为判据；窗口状态用标题 + 日志 + 截图三重判据；
++> 禁止固定 sleep 盲等。产品 GUI 完成操作，7z CLI 只做期望值 oracle。
++
++| 用例 | 前置数据 | 真实键鼠步骤 | 判据 | 证据 |
++| --- | --- | --- | --- | --- |
++| `create_7z` | 含中文/空格/emoji/0 B/空目录/深层目录的样本 | Ctrl+N 打开创建面板 → Tab 选 7Z → 输入名称（回读校验）→ Enter 创建 → 等待完成 | 日志出现 `创建格式 format=7z`、`创建压缩包完成`、`创建后校验通过`；7z CLI `t` 通过；解压清单名称/大小/SHA256 与 manifest 一致；时间戳年份 ≥ 2020 | 面板截图、完成截图、7z `t` 输出、产物、日志 |
++| `create_7z_encrypted` | 同一来源 | 创建面板选 7Z → 开启加密 → 输入密码与确认（密码框不可复制）→ 勾选头部加密 → Enter | 7z CLI 无密码 `l` 失败、有密码 `l`/`t` 通过；GUI 无密码 `OPEN-04`、错密码 `OPEN-04`、正确密码可浏览并解压；日志不含密码 | 密码面板截图、7z 输出、GUI 结果、日志 |
++| `create_zip_aes` | 同一来源 | 选 ZIP → 开启加密 → 输入密码/确认 → Enter → 完成后用 GUI 重新打开 | `7z l -slt` 显示 AES-256；无密码 `OPEN-04`；正确密码可解压且 SHA256 一致；Python `zipfile` 读取失败（证明非明文 ZIP） | 7z 输出、重新打开截图、产物、日志 |
++| `verify_archive_ok` | `basic.zip` | Ctrl+O 打开 → Ctrl+Shift+T 触发校验 → 等待结果 | 日志 `快捷键命中 ctrl+shift+t`、`开始校验`、`校验通过`；任务中心条目数与 manifest 一致；窗口标题不变 | 快捷键日志、校验面板截图、报告、日志 |
++| `verify_archive_corrupt` | `corrupt_crc.zip`（坏 CRC，非坏头） | 打开 → 触发校验 → 等待失败 | 日志 `校验失败`；界面显示 `VF-01` 与首个失败条目；应用仍可返回首页并打开其他包；源文件 mtime/大小不变 | 失败截图、报告、日志、源文件校验和 |
++| `create_cancel` | 大样本（≥ 300 MiB 随机数据） | 开始创建 7Z → 在任务中心点取消/按取消键 → 返回 | 日志 `创建压缩包失败` 且错误码 `TASK-01`；目标目录无成品、无 `.lumen-create-*`；来源文件不变；窗口保持响应 | 任务面板截图、目录清单、日志、来源 SHA256 |
++| `settings_persist` | 干净配置目录 | 切列表视图 → 按大小排序 → 设默认创建格式 7Z → 关闭应用 → 重新启动 → 打开创建面板 → 创建 | 两次启动日志均有 `设置已加载`；重启后视图/排序/格式保持；创建产物为 `.7z`；`settings.json` 可解析且不含密码/内容字段 | 两次启动截图、settings.json、产物、日志 |
++
++补充回归：
++
++- 现有 `create_zip` 改为断言「未加密 + 自检通过」，确认默认路径无回归；
++- 现有 `input_component` 增加密码确认字段的 Tab 顺序与“密码不可复制”检查；
++- `corrupt_and_unsupported` 保持 RAR/ISO 返回 `OPEN-03`，确认本版没有误报支持。
++
++### 6.4 门禁清单
++
++发布前逐条执行，全部通过才允许打 tag：
++
++```bash
++cargo fmt --all -- --check
++cargo clippy --workspace --all-targets --locked -- -D warnings
++cargo test --workspace --all-targets --locked
++cargo build --workspace --release --locked
++cargo deny --all-features --locked check
++cargo check --workspace --target x86_64-pc-windows-msvc --locked
++```
++
++- 所有命令必须带 `--locked`；任何 `Cargo.lock` 变动后重跑全部门禁。
++- `cargo deny` 必须显示 advisories / bans / licenses / sources 四项 ok。
++- 三平台 GUI E2E：`gui-e2e (windows-latest)`、`gui-e2e (ubuntu-latest)`、`gui-e2e (macos-latest)`
++  各 **27/27 PASS**；macOS 若 TCC 受限，按 `RESTRICTED` 规则显式标记，不得静默通过。
++- Linux `perf-smoke`：512 MiB 7Z 创建峰值 RSS 与耗时达标；不达标即红。
++- 单测/集成：新增 ≥ 30 条，整体 0 failed；当前基线 246，目标 ≥ 276。
++- 产物：三平台发布包可解包、可启动；`SHA256SUMS` 三行下载核对一致。
++
++### 6.5 发布与可安装性
++
++- 版本号 `0.2.0` 同步到 `Cargo.toml` 与 `Cargo.lock`；`--locked` 构建可用。
++- 沿用现有三平台压缩包产物（Windows `.zip`、macOS `.tar.gz` 含 `.app`、Linux `.tar.gz`），
++  本版不引入安装器；三平台下载、解包、启动、创建 7Z 的冒烟必须通过。
++- 发布说明、CHANGELOG、`docs/e2e.md`、错误码表与已知限制同步更新；
++  发布说明去掉“草稿”标记后才能打 tag。
++- 不合并 main、不打 tag、不碰 Gitee：本范围文档只提交到 `plan/0.2.0` 分支。
++
++---
++
++## 7. 开放问题与建议
++
++| # | 问题 | 建议 | 决策时点 |
++| --- | --- | --- | --- |
++| Q1 | 7Z 固实块默认大小 | 64 MiB/块，常量集中在 `create/sevenz.rs`；A3 用 512 MiB/4 GiB 样本验证后定稿 | A3 结束 |
++| Q2 | 加密创建默认格式 | 保持用户选择的格式，不自动切换；ZIP + 加密显示兼容性提示 | E3 实现前 |
++| Q3 | 创建后自检默认开关 | 默认开启；设置项可关闭（大包提速）；关闭时仍做 `sync_all` 与基本可读性检查 | B4/E1 |
++| Q4 | 校验快捷键 | 建议 `Ctrl/Cmd+Shift+T`；若与 GPUI/系统冲突，由 `shortcuts.rs` 统一换并更新 E2E | E5 实现前 |
++| Q5 | 设置文件权限 | Unix 0600；Windows 使用用户目录默认 ACL；不额外加密 | D2 |
++| Q6 | 高版本 schema 写入策略 | 只读加载、不覆盖；在 0.8.0 设置页时再定迁移 UI | D2 |
++
++---
++
++## 8. 交付顺序（依赖图）
++
++```
++A1 ── A2 ── A3 ──────────────┐
++ │      │                    │
++ │      └── C1 ── C2 ── C5 ── C6 ── E4 ── F3 ── F4 ── F6
++ │             └── C3 ── C4 ──┘        │
++B1/B2/B3/B4/B5 ── E1/E2 ───────────────┘
++D1 ── D2 ── D3 ── E2/E6
++E3 ── E4/E5
++F1/F2 随 C/E 并行；F5 在实现完成后收口
++```
++
++关键路径：A3（7Z 内存验证）→ C3/C4（7Z 写入与加密）→ C6（事务 + 校验）→ E4（UI 创建）
++→ F3/F4（E2E 三平台）→ F6（发布验证）。
++
++> 本文件只定义范围、架构约束与验收标准，不包含产品代码。实现由全栈工程师按阶段提交，
++> 每个 PR 保持单一主题并通过全部门禁；安全相关改动（`create/`、`verify.rs`、密码表单）
++> 必须有新增测试与测试工程师复核。
+diff --git a/docs/release-notes-0.2.0.md b/docs/release-notes-0.2.0.md
+new file mode 100644
+index 0000000..63d7dbf
+--- /dev/null
++++ b/docs/release-notes-0.2.0.md
+@@ -0,0 +1,149 @@
++# Lumen v0.2.0 发布说明（草稿）
++
++| 项目 | 内容 |
++| --- | --- |
++| 版本 | `0.2.0`（范围草稿，尚未实现、未打 tag） |
++| 日期 | 待定 |
++| 平台 | Windows x64、macOS（通用）、Linux x64 |
++| 主题 | 可信创建：7Z 创建、加密创建、创建自检与手动校验、偏好记忆 |
++| 范围依据 | [docs/plan/v0.2.0-scope.md](plan/v0.2.0-scope.md) |
++| 状态 | 范围已冻结；下文的验收数字是发布门禁目标，不是当前结果 |
++
++## 一句话目标
++
++让 Lumen 从「只能创建普通 ZIP」变成「能创建 ZIP/7Z、能加密、建完能自检、偏好能记住」的创建工具，
++同时保持创建过程的安全事务语义：**临时文件写完、校验通过之后，成品才出现在目标位置**。
++
++## 这一版能做什么
++
++- **新建压缩包可选 ZIP 或 7Z**：格式、扩展名、检查器与错误文案一致；7Z 默认使用 LZMA2 与用途预设，
++  继续支持三档压缩强度与「通用分享 / Windows 用户 / 尽可能小」。
++- **加密创建**：
++  - ZIP 使用 AES-256（随机盐；库按文件大小使用 AE-1/AE-2），不再提供不安全的 ZipCrypto 写入；
++  - 7Z 使用 AES-256，并可勾选「加密文件名」（头部加密）；
++  - 密码需要二次确认，最短 8 个字符；密码不进入日志、诊断信息、设置文件与剪贴板。
++- **创建后自检**：创建流程在临时文件阶段完成一次完整读取校验，校验通过才原子改名为成品；
++  自检失败返回明确错误码，目标位置不会出现半成品。
++- **手动校验压缩包**：对已打开的 ZIP / 7Z / TAR 家族 / GZ·BZ2·XZ 执行逐条目校验，
++  在任务中心显示进度、可取消，结果列出通过/失败条目数与首个失败原因。
++- **偏好记忆**：创建格式、压缩强度、用途预设、覆盖策略、解压目标与覆盖策略、视图、排序、
++  检查器显隐、上次创建/解压目录在重启后保留；偏好文件损坏时自动回退默认值并保留备份。
++
++## 创建流程与安全边界
++
++```
++选择来源与格式
++  → 规划条目（路径规范化、去符号链接、去 macOS 辅助文件、去重、排除目标自身）
++  → 在目标目录写私有临时文件 .lumen-create-*.<ext>
++  → 写入 + flush + sync
++  → 用只读方式重新打开临时文件，逐条目校验（名称/大小/CRC）
++  → 校验通过后原子改名到目标位置
++  → 任务中心报告条目数、输入/输出字节与校验结论
++```
++
++- 取消或任一阶段失败：临时文件随 `TempDir` 清理，目标位置不出现新文件；替换场景保留旧包。
++- 创建前检查目标磁盘可用空间；预估不足返回 `CP-03`，不开始写入。
++- 待压缩内容沿用现有安全规则：路径穿越、绝对路径、盘符、UNC、Windows 保留名一律拒绝；
++  符号链接不打包；单级名称上限 255；条目数与层级沿用打开阶段的硬上限。
++- 加密密码只在内存中短暂存在，表单关闭/提交/析构时清零；错误详情与日志只写「密码错误/密码不符合要求」。
++
++## 加密格式与兼容性
++
++| 目标格式 | 算法 | 文件名加密 | 兼容性说明 |
++| --- | --- | --- | --- |
++| ZIP | AES-256（随机盐，AE-1/AE-2 由库按条目选择） | 不支持 | Windows 资源管理器不能直接打开 AES ZIP；界面会提示改用 7Z 或 7-Zip/WinRAR。 |
++| 7Z | AES-256 | 可选（头部加密） | 7-Zip、WinRAR、Keka 等常见工具可打开；未勾选头部加密时仍可列出文件名。 |
++
++- 不提供 ZipCrypto 写入：它的安全性不足，且容易让用户误以为「有密码就安全」。
++- 密码遗忘无法恢复；发布说明与创建面板都会给出提示。
++- 加密只作用于文件条目，目录条目不加密；空文件同样加密。
++
++## 校验行为
++
++- **创建后自检**默认开启，作为创建事务的一部分，不额外产生成品文件。
++- **手动校验**入口对当前打开的压缩包可用；加密包需要密码，密码流程复用现有密码面板。
++- 校验只读，不写目标目录、不解压到磁盘；读取上限沿用打开/解压阶段的安全上限（条目数、层级、
++  单条与总量、膨胀比），超限返回明确错误而不是继续消耗资源。
++- 校验失败返回 `VF-01`，报告首个失败条目与失败类型；密码错误仍返回 `OPEN-04`，不与「内容损坏」混淆。
++- 取消校验返回 `TASK-01`，任务中心保留已处理条目数。
++
++## 偏好记忆
++
++| 记忆项 | 说明 |
++| --- | --- |
++| 创建 | 默认格式、压缩强度、用途预设、覆盖策略、是否创建后自检 |
++| 解压 | 默认目标策略、是否创建子文件夹、覆盖策略、完成后是否打开、上次目录 |
++| 视图 | 图标/列表、排序键与方向、目录优先、检查器显隐、图标尺寸、行高、减少动效 |
++| 位置 | 上次创建目录、上次解压目录 |
++
++- 设置文件位置：Windows `%APPDATA%\Lumen\settings.json`、macOS
++  `~/Library/Application Support/Lumen/settings.json`、Linux
++  `$XDG_CONFIG_HOME/lumen/settings.json`（缺省 `~/.config/lumen/settings.json`）。
++- 写入采用同目录临时文件 + 原子替换；Unix 权限为 0600。设置文件不包含密码或压缩包内容。
++- 文件损坏：重命名为 `settings.bad.json` 并回退默认值，应用仍可启动；日志记录一条可诊断信息。
++- 本版**不做设置页**：偏好通过创建/解压面板与视图操作自然形成；六页设置页排在后续版本。
++
++## 兼容性与升级
++
++- 旧版本创建的 ZIP、7Z、TAR 家族与单文件流不受影响；打开与解压行为不变。
++- 0.2.0 的设置文件为第一版 schema；缺字段取默认值，未知字段忽略，供后续版本向前兼容。
++- 命令行参数、日志目录、发布产物命名沿用 0.1.0 系列；升级不需要迁移压缩包。
++- 0.2.0 仍是未签名、无安装器的三平台压缩包；安装器、签名与公证在后续版本补齐。
++
++## 已知限制
++
++1. **仍无原生文件对话框与拖放**：打开/保存仍使用应用内路径面板；原生对话框与拖入/拖出排在 0.3.0。
++2. **仍无分卷**：分卷创建/读取排在 0.5.0；本版的高级选项不展示分卷，避免假选项。
++3. **RAR / ISO 仍只读不支持**：检测到返回 `OPEN-03`；RAR/ISO 只读排在 0.4.0。
++4. **TAR 创建不在本版**：本版只新增 7Z 写入端；TAR/TAR.GZ 创建与分卷一起在 0.5.0 评估。
++5. **图标视图仍未虚拟化**：单目录上万项建议切列表视图；虚拟化排在 0.7.0。
++6. **`.tar.xz` 仍需一次有界物化**：流式免落盘排在 0.5.0。
++7. **ZIP AES 的 Windows 资源管理器兼容性**：见上文；不是缺陷，是格式与系统能力差异。
++8. **7Z 固实块大小有上限**：为控制内存，按块分组写入，压缩率可能略低于 7-Zip 的无限固实块。
++9. **无设置页、深色模式、多语言、无障碍树、系统右键与文件关联**：按版本列车后续安排。
++10. **密码无法找回**：加密包一旦忘记密码只能放弃内容；界面与文档均明确提示。
++
++## 发布验收目标（必须全部满足才可打 tag）
++
++| 项目 | 目标 |
++| --- | --- |
++| 单元/集成测试 | 新增不少于 30 条创建/加密/校验/设置用例，整体 0 failed |
++| 三平台 GUI E2E | 27/27 PASS（20 个存量 + 7 个新增），真实键鼠、mp4 可播、截图与 JSON/Markdown 报告齐全 |
++| 格式/格式校验 | `cargo fmt --all -- --check` |
++| 静态检查 | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
++| 测试 | `cargo test --workspace --all-targets --locked` |
++| 发布构建 | `cargo build --workspace --release --locked` |
++| 依赖门禁 | `cargo deny --all-features --locked check`（advisories / bans / licenses / sources 全绿） |
++| Windows 交叉检查 | `cargo check --workspace --target x86_64-pc-windows-msvc --locked` |
++| 产物 | 三平台包可解包、可启动；`SHA256SUMS` 三行校验一致 |
++
++> 所有命令都带 `--locked`；依赖或 `Cargo.lock` 有任何变动都必须重新跑全部门禁。
++> E2E 的详细用例、判据与 artifact 结构见 [docs/e2e.md](e2e.md) 与范围文档。
++
++## 安装
++
++与 0.1.0 系列一致，当前为可执行压缩包（未签名、无安装器）：
++
++- Windows：解压后运行 `lumen.exe`；日志在 `%LOCALAPPDATA%\Lumen\logs\lumen.log`。
++- macOS：解压得到 `Lumen.app`，首次打开需在「系统设置 → 隐私与安全性」允许未签名应用；
++  日志在 `~/Library/Logs/Lumen/lumen.log`。
++- Linux：解压后 `./lumen [压缩包]`，需要 Vulkan 与 X11/Wayland 图形栈；
++  日志在 `~/.local/state/lumen/logs/lumen.log`。
++
++## 后续计划
++
++版本列车按「每版一个内聚主题、每版可安装可运行、门禁全绿」推进。0.2.0 之后的安排：
++
++| 版本 | 主题 | 主要内容 |
++| --- | --- | --- |
++| 0.3.0 | 桌面出入口 | 原生打开/保存/选择目录对话框；文件拖入与拖出；记住窗口位置与最近使用目录。 |
++| 0.4.0 | 格式覆盖 | RAR4/RAR5 只读（优先系统 `unrar`/`bsdtar`，缺失时给出安装指引）；ISO 只读；统一外部工具能力探测。 |
++| 0.5.0 | 分卷与流式 | ZIP/7Z 分卷创建与读取；`.tar.xz` 流式免落盘；TAR 目录索引；TAR/TAR.GZ 创建。 |
++| 0.6.0 | 系统集成与分发 | Windows 资源管理器右键、macOS 服务、Linux 文件管理器动作；文件关联；MSI/DMG/AppImage 安装包；签名与公证。 |
++| 0.7.0 | 视图与性能 | 图标视图虚拟滚动；万项目录基准；缩略图限流；大目录首屏预算；窗口/面板性能收口。 |
++| 0.8.0 | 设置、外观与语言 | 六页设置页；深色模式；中英双语；减少动效与系统主题跟随。 |
++| 0.9.0 | 无障碍、安全与 1.0 硬化 | UIA/AX/AT-SPI 无障碍树；LS-11~15；SBOM 与第三方许可清单；模糊测试与安全审计复验；1.0 候选硬化。 |
++| 1.0.0 | 稳定版 | 冻结格式/设置 schema；三平台签名产物；完整文档、迁移与兼容性承诺；发布。 |
++
++> 后续版本的具体范围以各版本的 `docs/plan/vX.Y.Z-scope.md` 为准；本表只固定主题与顺序，
++> 避免把格式、桌面集成、性能与合规挤进同一版。
+-- 
+2.47.3
+
