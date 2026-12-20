@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use lumen_archive::{
-    create_zip, extract_archive, find_conflicts, Archive, CancelToken, CreateZipOptions,
+    create_archive, extract_archive, find_conflicts, Archive, CancelToken, CreateOptions,
     ExtractOptions, NullProgress,
 };
 use lumen_core::OverwritePolicy;
@@ -38,8 +38,8 @@ fn created_zip_keeps_source_timestamp() {
         .expect("set mtime");
 
     let destination = temp.path().join("out.zip");
-    create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source.clone()]),
+    create_archive(
+        &CreateOptions::new(destination.clone(), vec![source.clone()]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -79,8 +79,8 @@ fn ask_policy_reports_conflicts_and_uses_per_item_choice() {
     let source = temp.path().join("a.txt");
     write_file(&source, b"new");
     let zip = temp.path().join("conflict.zip");
-    create_zip(
-        &CreateZipOptions::new(zip.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )

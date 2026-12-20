@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use lumen_archive::{
-    create_zip, extract_archive, Archive, CancelToken, CreateZipOptions, ExtractOptions,
+    create_archive, extract_archive, Archive, CancelToken, CreateOptions, ExtractOptions,
     NullProgress,
 };
 use lumen_core::{ErrorCode, OverwritePolicy};
@@ -25,8 +25,8 @@ fn sample_zip(root: &Path) -> PathBuf {
     write_file(&source.join("说明.txt"), b"v1");
     write_file(&source.join("子目录").join("b.txt"), b"b1");
     let zip_path = root.join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -191,8 +191,8 @@ fn create_ask_reports_conflict_and_keeps_original_archive() {
     let destination = temp.path().join("照片.zip");
     write_file(&destination, b"sentinel");
 
-    let error = create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source.clone()]),
+    let error = create_archive(
+        &CreateOptions::new(destination.clone(), vec![source.clone()]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -200,8 +200,8 @@ fn create_ask_reports_conflict_and_keeps_original_archive() {
     assert_eq!(error.code(), ErrorCode::CreateTargetExists);
     assert_eq!(fs::read(&destination).expect("read"), b"sentinel");
 
-    let outcome = create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source])
+    let outcome = create_archive(
+        &CreateOptions::new(destination.clone(), vec![source])
             .with_overwrite(OverwritePolicy::KeepBoth),
         &NullProgress,
         &CancelToken::new(),
@@ -222,8 +222,8 @@ fn create_replace_overwrites_existing_archive() {
     let destination = temp.path().join("照片.zip");
     write_file(&destination, b"not a zip");
 
-    let outcome = create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source])
+    let outcome = create_archive(
+        &CreateOptions::new(destination.clone(), vec![source])
             .with_overwrite(OverwritePolicy::Replace),
         &NullProgress,
         &CancelToken::new(),
@@ -245,8 +245,8 @@ fn create_skip_reports_existing_target() {
     let destination = temp.path().join("照片.zip");
     write_file(&destination, b"sentinel");
 
-    let error = create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source])
+    let error = create_archive(
+        &CreateOptions::new(destination.clone(), vec![source])
             .with_overwrite(OverwritePolicy::Skip),
         &NullProgress,
         &CancelToken::new(),
@@ -291,8 +291,8 @@ fn replaced_archive_is_still_a_valid_zip() {
     let destination = temp.path().join("a.zip");
     write_file(&destination, b"junk");
 
-    create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source])
+    create_archive(
+        &CreateOptions::new(destination.clone(), vec![source])
             .with_overwrite(OverwritePolicy::Replace),
         &NullProgress,
         &CancelToken::new(),
@@ -341,8 +341,8 @@ fn empty_directories_survive_round_trip() {
     write_file(&source.join("a.txt"), b"a");
 
     let zip_path = temp.path().join("albums.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -367,8 +367,8 @@ fn duplicate_sources_are_deduplicated() {
     write_file(&source.join("a.txt"), b"a");
     let zip_path = temp.path().join("重复.zip");
 
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source.clone(), source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source.clone(), source]),
         &NullProgress,
         &CancelToken::new(),
     )

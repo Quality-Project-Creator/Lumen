@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use lumen_archive::{
-    create_zip, extract_archive, Archive, CancelToken, CreateZipOptions, ExtractOptions,
+    create_archive, extract_archive, Archive, CancelToken, CreateOptions, ExtractOptions,
     NullProgress,
 };
 use lumen_core::{ErrorCode, TaskProgress};
@@ -28,8 +28,8 @@ fn sample_zip(root: &Path) -> PathBuf {
         );
     }
     let zip_path = root.join("pack.zip");
-    create_zip(
-        &CreateZipOptions::new(zip_path.clone(), vec![source]),
+    create_archive(
+        &CreateOptions::new(zip_path.clone(), vec![source]),
         &NullProgress,
         &CancelToken::new(),
     )
@@ -101,8 +101,8 @@ fn cancel_mid_create_leaves_no_archive_or_temp_file() {
         }
     };
 
-    let error = create_zip(
-        &CreateZipOptions::new(destination.clone(), vec![source]),
+    let error = create_archive(
+        &CreateOptions::new(destination.clone(), vec![source]),
         &sink,
         &cancel,
     )

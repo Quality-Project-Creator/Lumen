@@ -17,6 +17,8 @@ use super::{entry_not_found, io_error, normalize_entry_path};
 pub(crate) struct ZipBackend {
     archive: ZipArchive<BufReader<File>>,
     index: HashMap<String, usize>,
+    /// 可见条目序号 → ZIP 内部序号（跳过空名称条目后两者会错位）。
+    pub(crate) indices: Vec<usize>,
 }
 
 pub(crate) fn open(path: &Path) -> Result<(ZipBackend, Vec<EntryMeta>)> {
@@ -31,6 +33,7 @@ pub(crate) fn open(path: &Path) -> Result<(ZipBackend, Vec<EntryMeta>)> {
 
     let mut entries = Vec::with_capacity(archive.len());
     let mut index = HashMap::with_capacity(archive.len());
+    let mut indices = Vec::with_capacity(archive.len());
 
     for index_in_zip in 0..archive.len() {
         let entry = archive.by_index_data(index_in_zip).map_err(|err| {
@@ -55,6 +58,7 @@ pub(crate) fn open(path: &Path) -> Result<(ZipBackend, Vec<EntryMeta>)> {
         };
 
         index.insert(path.clone(), index_in_zip);
+        indices.push(index_in_zip);
         entries.push(EntryMeta {
             path,
             kind,
@@ -77,7 +81,48 @@ pub(crate) fn open(path: &Path) -> Result<(ZipBackend, Vec<EntryMeta>)> {
         });
     }
 
-    Ok((ZipBackend { archive, index }, entries))
+    Ok((
+        ZipBackend {
+            archive,
+            index,
+            indices,
+        },
+        entries,
+    ))
+}
+
+/// 按**ZIP 内部序号**读取（校验用：重复条目也能逐条读到，不经过名称索引）。
+pub(crate) fn read_zip_index<W: Write>(
+    backend: &mut ZipBackend,
+    index: usize,
+    encrypted: bool,
+    password: Option<&str>,
+    writer: &mut W,
+) -> Result<u64> {
+    if encrypted && password.is_none() {
+        return Err(LumenError::new(
+            ErrorCode::OpenPasswordRequired,
+            "此压缩包已加密，需要密码才能校验。",
+        ));
+    }
+    let options = ZipReadOptions::new().password(password.map(str::as_bytes));
+    let mut file = backend
+        .archive
+        .by_index_with_options(index, options)
+        .map_err(map_read_error)?;
+    std::io::copy(&mut file, writer).map_err(io_error("读取压缩包内容失败"))
+}
+
+fn map_read_error(err: zip::result::ZipError) -> LumenError {
+    match err {
+        // 密码错误与内容损坏必须区分（OPEN-04 vs EX-04/VF-01，R10）。
+        zip::result::ZipError::InvalidPassword => {
+            LumenError::new(ErrorCode::OpenPasswordRequired, "密码不正确，请重试。")
+        }
+        other => {
+            LumenError::new(ErrorCode::ExtractEntryCorrupted, "无法解压该条目").with_source(other)
+        }
+    }
 }
 
 pub(crate) fn read<W: Write>(
@@ -103,9 +148,7 @@ pub(crate) fn read<W: Write>(
     let mut file = backend
         .archive
         .by_index_with_options(index, options)
-        .map_err(|err| {
-            LumenError::new(ErrorCode::ExtractEntryCorrupted, "无法解压该条目").with_source(err)
-        })?;
+        .map_err(map_read_error)?;
 
     std::io::copy(&mut file, writer).map_err(io_error("写入目标文件失败"))
 }
