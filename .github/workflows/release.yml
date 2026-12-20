@@ -179,6 +179,8 @@ jobs:
             find "$root/usr/share/icons" -type f 2>/dev/null | sort >&2 || true
             exit 1
           fi
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
 
       # ------------------------------------------------------------------ macOS
       - name: Package macOS (.app + dmg + tar.gz)
@@ -335,8 +337,8 @@ jobs:
             throw "makensis 不可用（NSIS 安装失败）"
           }
           $setup = "dist/lumen-windows-x64-setup-$env:GITHUB_REF_NAME.exe"
-          makensis -V3 `
-            -DVERSION=$version `
+          makensis -V3 -INPUTCHARSET UTF8 `
+            "-DVERSION=$version" `
             -DEXE="$((Resolve-Path dist/lumen.exe).Path)" `
             -DOUTFILE="$((Join-Path (Get-Location) $setup))" `
             -DICON="$((Resolve-Path docs/brand/lumen-app-icon.ico).Path)" `
@@ -351,8 +353,11 @@ jobs:
           Remove-Item dist/lumen-windows-x64-*.zip -ErrorAction SilentlyContinue
           $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
           if (-not $sevenZip) { $sevenZip = "C:\Program Files\7-Zip\7z.exe" }
-          & $sevenZip a "dist/$env:ARTIFACT-$env:GITHUB_REF_NAME.zip" dist/lumen.exe dist/README.md
-          if ($LASTEXITCODE -ne 0) { throw "7z 打包失败，退出码 $LASTEXITCODE" }
+          Push-Location dist
+          & $sevenZip a "$env:ARTIFACT-$env:GITHUB_REF_NAME.zip" lumen.exe README.md
+          $zipExit = $LASTEXITCODE
+          Pop-Location
+          if ($zipExit -ne 0) { throw "7z 打包失败，退出码 $zipExit" }
           Get-ChildItem dist | Format-Table Name, Length
         env:
           ARTIFACT: ${{ matrix.artifact }}
@@ -366,8 +371,9 @@ jobs:
           set -euo pipefail
           cd dist
           : > "${CHECKSUM}"
+          # 只对本平台产物（<artifact>-*）取校验和，避免把裸 lumen / lumen.exe / README 算进去；
           # 用 glob 而不是 `find -printf`：macOS 的 BSD find 不支持 -printf。
-          for file in *.tar.gz *.zip *.exe *.AppImage *.dmg; do
+          for file in "${ARTIFACT}"-*; do
             [ -e "$file" ] || continue
             if command -v sha256sum >/dev/null 2>&1; then
               sha256sum "$file" >> "${CHECKSUM}"
@@ -382,6 +388,7 @@ jobs:
           fi
           cat "${CHECKSUM}"
         env:
+          ARTIFACT: ${{ matrix.artifact }}
           CHECKSUM: ${{ matrix.checksum }}
 
       - uses: actions/upload-artifact@v4
