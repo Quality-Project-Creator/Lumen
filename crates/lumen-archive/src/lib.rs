@@ -2,7 +2,8 @@
 //!
 //! 边界：
 //! - **只做压缩包本身**：不弹窗、不读设置、不认识 GPUI；
-//! - 所有解压/创建都必须经过 [`extract`] 与 [`create`]，路径安全与暂存语义在这一层闭环；
+//! - 所有解压/创建都必须经过 `extract` 与 `create`（内部模块，公开入口是
+//!   [`extract_archive`] / [`create_archive`]），路径安全与暂存语义在这一层闭环；
 //! - 格式后端可替换：v0.1 使用 `zip` / `tar` / `flate2` / `bzip2` / `lzma-rust2` / `sevenz-rust2`，
 //!   均为纯 Rust，无需 C 工具链（见 `docs/adr/0003-archive-backends.md`）。
 //!

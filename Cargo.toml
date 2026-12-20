@@ -53,6 +53,10 @@ sevenz-rust2 = { version = "0.28", features = ["compress", "aes256", "util"] }
 walkdir = "2"
 tempfile = "3"
 
+# 属性测试（dev-only）：路径安全、输入模型与归档解析的不变量。
+# 只用于测试，不进入发布产物；许可证是 MIT OR Apache-2.0（deny.toml 白名单内）。
+proptest = "1"
+
 # 平台集成
 dirs = "6"
 trash = "5"

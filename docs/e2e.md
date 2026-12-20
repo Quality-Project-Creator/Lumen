@@ -3,12 +3,47 @@
 Lumen 的 E2E 不是「调用 CLI 检查返回值」，而是**用真实系统键鼠事件驱动真实窗口**，
 再对解压/创建产物做逐条目校验。目的：把 Win11 真机报告里的交互路径固化成可重复的 CI 检查。
 
-- 工作流：[`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml)
+- 工作流：
+  - `.github/workflows/e2e.yml`：**唯一实现**（可复用 workflow，矩阵 / 构建 / 依赖 / artifact 都在这里）
+  - `.github/workflows/e2e-smoke.yml`：PR 门禁 → `suite=smoke`
+  - `.github/workflows/e2e-full.yml`：每日 03:00 UTC / 手动 / tag `v*` → `suite=full`
 - 脚本：`tests/e2e/`
   - `make_data.py`：生成样本与 `manifest.json`（期望值）
   - `e2e_driver.py`：窗口定位、SendInput / XTest / CGEvent、录屏、截图
   - `run_e2e.py`：用例、校验、报告
 - 产物：`report/`（JSON + Markdown）、`video/`、`screenshots/`、`logs/`
+
+## 0. 用例集拆分（v0.2.0 之后）
+
+| 用例集 | 触发 | 用例数 | 时间预算 | artifact 名 |
+| --- | --- | --- | --- | --- |
+| `smoke` | 每个 PR / merge_group | 9（核心路径） | 执行 ≤ 480s，硬上限 720s | `e2e-smoke-<OS>-<attempt>` |
+| `full` | 每日 schedule、手动 dispatch、push tag `v*` | 27 | 单 job 75 min | `e2e-full-<OS>-<attempt>` |
+
+- **只有一份脚本、一套判据**：冒烟集不是另一套用例，而是「带 `smoke` 标签的用例」。
+  新增用例时在装饰器里决定是否进冒烟集（`@case("...", "...", ["open", "extract", "smoke"])`），
+  两个入口因此不会漂移。
+- 冒烟集覆盖的核心路径：输入组件、打开 ZIP/7Z、全量解压、新建 ZIP、新建 7Z、
+  路径穿越（zipslip）、损坏包错误态、手动校验、返回首页。
+- 全量集保留全部既有用例（含 1500 项、嵌套包、加密、冲突策略、设置持久化、取消创建）。
+- 时间预算由 `e2e.yml` 的 `Check smoke time budget` 步骤执行：超过 480s 打 warning，
+  超过 720s 直接失败（避免慢用例悄悄把 PR 反馈拖到十几分钟）。
+- **录像门禁**：`run_e2e.py` 在结束时用 `ffprobe` 独立校验 mp4（必须有视频流、时长 > 0），
+  不通过时写 `report/VIDEO-INVALID.md` 并以退出码 1 结束。`Recorder` 内部仍是
+  「实时录像 → 帧合成 → 截图幻灯片」三级兜底，但**兜底也失败就必须红**。
+
+### 如何手动触发全量
+
+- GitHub UI：Actions → `e2e-full` → Run workflow（`suite` 可选 `full`/`smoke`）。
+- GitHub CLI：
+
+  ```bash
+  gh workflow run e2e-full.yml --ref main -f suite=full
+  gh run watch "$(gh run list --workflow=e2e-full.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+  ```
+
+- 只跑本地某几个用例：`--only extract_zip,create_zip`（与 `--suite` 叠加）。
+- 发布前：`git push origin v0.3.0` 会同时触发 `e2e-full`（tag 门禁）与 `ci.yml`。
 
 ## 1. 三平台矩阵
 
@@ -128,8 +163,13 @@ DISPLAY=:99 E2E_SCREEN=1600x1000 \
 ```
 
 - `E2E_SCREEN=宽x高`：无头环境的 `xrandr` 输出不一定可靠，显式告知屏幕尺寸；
+  **必须与 Xvfb 的 `-screen` 一致**，否则 `ffmpeg x11grab` 会报
+  `Capture area ... outside the screen size`，录像与截图全失败（用例仍可能通过，但 artifact 不合格，
+  会被录像门禁判红）；
 - `VK_ICD_FILENAMES`：无 GPU 时用 Mesa 的软件 Vulkan（lavapipe），否则 GPUI 起不来窗口；
 - 没有窗口管理器时也能跑，但「最大化/缩放」断言会显式跳过并在报告里记录。
+
+只跑冒烟集（PR 门禁的内容）：把上面的命令加上 `--suite smoke`。
 
 Windows（管理员 PowerShell 安装 7zip/ffmpeg 后）：
 
@@ -357,6 +397,29 @@ v0.2.0（可信创建）新增 7 个用例后共 **27** 个用例，三平台本
 | macOS `macos-latest` | 27 | **27 PASS** | 12m5s | `CGEventPost` 真实键码；录像为 `screencapture` 3 fps 时移 |
 
 本地 Linux Xvfb 复跑同样 27/27（单轮约 371s，`x11grab` 录像 370.9s、`ffprobe` 可播放）。
+
+### 冒烟集本地实测（2026-12-20，拆分后）
+
+```
+$ DISPLAY=:98 E2E_SCREEN=1920x1080 VK_ICD_FILENAMES=.../lvp_icd.json \
+  python3 tests/e2e/run_e2e.py --exe target/release/lumen --suite smoke --artifacts artifacts/e2e-smoke
+
+用例集：smoke（PR 冒烟集（打开/解压/创建/安全/校验/导航核心路径）），共 9 个用例
+input_component PASS 18.31s   extract_zip PASS 7.13s    extract_7z PASS 6.21s
+zipslip PASS 8.9s             corrupt_and_unsupported PASS 13.97s
+create_zip PASS 7.78s         create_7z PASS 8.34s      verify_archive_ok PASS 3.89s
+exit_to_home PASS 8.78s
+录像校验通过：video/e2e-linux.mp4（h264，87.6s）
+汇总：PASS 9 / FAIL 0 / SKIP 0 / RESTRICTED 0        耗时 88.46s（退出码 0）
+```
+
+- 执行 88.46s，远低于 480s 预算；含构建的 job 在热缓存下约 5 分钟，满足 PR 8 分钟出结论。
+- artifact：`report/e2e-report.{json,md}`、`video/e2e-linux.mp4`（`ffprobe` 通过）、
+  21 张关键步骤截图、`logs/lumen.log`、`data/`（样本 + manifest）。
+- 同轮在 `:99`（屏幕 1364×1024）上先跑过一次：9 个用例同样 PASS，但因为
+  `E2E_SCREEN=1920x1080` 与真实屏幕不一致，`ffmpeg x11grab` 报
+  `Capture area ... outside the screen size`，录像与截图全部缺失 →
+  新加的录像门禁写出 `report/VIDEO-INVALID.md` 并以退出码 1 结束（**用例全过但 artifact 不合格也是红**）。
 
 beta.2 发布时的基线是 **Windows 19/19、macOS 19/19、Linux 19/19**，常规 CI 11/11 全绿。
 
